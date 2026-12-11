@@ -141,6 +141,7 @@ _BODY_COMPANY_RXS = [
 
 OFFER, REJECTED, INTERVIEW, APPLIED, OTHER = "offer", "rejected", "interview", "applied", "other"
 DECLINED = "declined"  # declined by you — only in applications_manual.toml, never detected from letters
+PAUSED = "paused"  # on hold: the process is postponed, come back later — also manual only
 _OFFER_RX = re.compile(
     r"offer letter|job offer|pleased to (?:extend|offer)|extend (?:you )?an offer|оффер|предложение о работе", re.I)
 _REJECT_RX = re.compile(
@@ -524,6 +525,10 @@ class Event:
     subject: str
     sender: str
     thread: str
+    # an event from applications_manual.toml: (company of the block, date as in the file) — the web UI edits and
+    # deletes it by this address
+    manual: tuple[str, str] | None = None
+    title: str = ""  # position of an applications_manual.toml event (subject already has it before the note)
 
 
 @dataclass
@@ -613,6 +618,7 @@ def manual_events() -> list[tuple[str, Event]]:
             when = e["date"]
             if not isinstance(when, datetime):  # a date without time
                 when = datetime(when.year, when.month, when.day, 12)
+            raw = when.isoformat()  # before the time zone is applied — as in the file
             if when.tzinfo is None:  # time as in the chat — in this computer's time zone (or from the settings)
                 try:
                     when = when.replace(tzinfo=local_tz) if (local_tz := _local_tz()) else when.astimezone()
@@ -621,8 +627,11 @@ def manual_events() -> list[tuple[str, Event]]:
                 except (OSError, OverflowError, ValueError):
                     when = when.replace(tzinfo=datetime.now().astimezone().tzinfo)
             kind = e.get("kind", OTHER)
-            if kind not in (OFFER, REJECTED, INTERVIEW, APPLIED, OTHER, DECLINED):
+            if kind not in (OFFER, REJECTED, INTERVIEW, APPLIED, OTHER, DECLINED, PAUSED):
                 log.warning("%s: unknown kind %r in %s", entry["company"], kind, config.MANUAL_APPLICATIONS_FILE.name)
                 kind = OTHER
-            result.append((entry["company"], Event(when, kind, e.get("note", ""), entry.get("source", "manual"), "")))
+            # the position goes before the note: one company may have several vacancies
+            subject = " — ".join(p for p in (e.get("title", ""), e.get("note", "")) if p)
+            result.append((entry["company"], Event(when, kind, subject, entry.get("source", "manual"), "",
+                                                   (entry["company"], raw), e.get("title", ""))))
     return result

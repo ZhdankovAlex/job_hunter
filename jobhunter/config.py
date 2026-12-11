@@ -30,6 +30,8 @@ GMAIL_TOKEN_FILE = ROOT / "state" / "gmail_token.json"
 MAIL_CACHE_FILE = ROOT / "state" / "mail_cache.json"
 JOBS_ARCHIVE_DIR = ROOT / "state" / "jobs"  # vacancies of every report with their text: <date>.json
 MAIL_SYNC_FILE = ROOT / "state" / "mail_sync.json"  # when mail was last updated and how the last attempt ended
+GCAL_TOKEN_FILE = ROOT / "state" / "gcal_token.json"  # calendar: its own scope and token (jobhunter/gcal.py)
+GCAL_CACHE_FILE = ROOT / "state" / "gcal_events.json"  # copy of events for the Calendar page (gcal.sync)
 # applications not from mail (Telegram, LinkedIn): added by hand, merged with the letters
 MANUAL_APPLICATIONS_FILE = ROOT / "applications_manual.toml"
 

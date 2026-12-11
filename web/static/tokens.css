@@ -10,6 +10,8 @@
   --accent: #2563eb; --accent-soft: rgba(37, 99, 235, .12); --ok: #16a34a; --ok-soft: rgba(22, 163, 74, .14);
   --bad: #dc2626; --bad-soft: rgba(220, 38, 38, .12); --warn: #d97706; --warn-soft: rgba(217, 119, 6, .14);
   --track: #e9edf2;
+  --panel: #fff; --fg-2: #2f3846;  /* block surface; navigation text, between --fg and --muted */
+  --info: #2563eb; --info-soft: rgba(37, 99, 235, .1);  /* blue status ("on hold") */
   --on-accent: #fff;  /* text on an --accent fill (a .primary button, a selected filter) */
   /* fonts */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -40,6 +42,8 @@
   --accent: #6d9eff; --accent-soft: rgba(109, 158, 255, .16); --ok: #4ade80; --ok-soft: rgba(74, 222, 128, .14);
   --bad: #f87171; --bad-soft: rgba(248, 113, 113, .14); --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, .14);
   --track: #232a33;
+  --panel: #15171b; --fg-2: #d3d7de;
+  --info: #60a5fa; --info-soft: rgba(96, 165, 250, .14);
   --on-accent: #0b1220;  /* a light --accent in the dark theme: white text on it is unreadable */
   --sh-1: none; --sh-2: 0 2px 8px rgba(0, 0, 0, .5);
 }
@@ -49,6 +53,8 @@
     --accent: #6d9eff; --accent-soft: rgba(109, 158, 255, .16); --ok: #4ade80; --ok-soft: rgba(74, 222, 128, .14);
     --bad: #f87171; --bad-soft: rgba(248, 113, 113, .14); --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, .14);
     --track: #232a33;
+    --panel: #15171b; --fg-2: #d3d7de;
+    --info: #60a5fa; --info-soft: rgba(96, 165, 250, .14);
     --on-accent: #0b1220;  /* a light --accent in the dark theme: white text on it is unreadable */
     --sh-1: none; --sh-2: 0 2px 8px rgba(0, 0, 0, .5);
   }

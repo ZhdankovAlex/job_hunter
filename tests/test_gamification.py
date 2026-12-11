@@ -318,7 +318,7 @@ def test_applications_page_has_no_game_block_and_funnel_on_top(monkeypatch, tmp_
     page = ar.render(day(1), apps, [], "me@example.com")
     assert 'class="game"' not in page and "Week:" not in page
     body = page[page.index("<body>"):]
-    assert body.index('class="funnel"') < body.index('class="sub"') < body.index('class="bar"')
+    assert body.index('class="tiles"') < body.index('class="views"') < body.index('class="bar"')
 
 
 def test_typo_date_does_not_break_page():

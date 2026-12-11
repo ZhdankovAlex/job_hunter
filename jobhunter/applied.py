@@ -63,7 +63,7 @@ class Applications:
 
 # event kind from applications_manual.toml -> status (RETRY_STATUS_RX understands "Rejected")
 _KIND_STATUS = {"applied": "Applied", "interview": "Interview", "rejected": "Rejected", "offer": "Offer",
-                "declined": "Declined", "other": "Applied"}
+                "declined": "Declined", "paused": "Paused", "other": "Applied"}
 
 
 def _manual_rows() -> list[list[str]]:

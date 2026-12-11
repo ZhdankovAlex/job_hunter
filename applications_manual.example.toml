@@ -3,7 +3,7 @@
 # The events are added to reports/applications.html together with the letters;
 # if the company is in the mail too, the events are merged.
 #
-# kind: applied (applied / first contact) | interview (a stage) | rejected | declined (declined by you) | offer | other
+# kind: applied (applied / first contact) | interview (a stage) | rejected | declined (declined by you) | paused (on hold, come back later) | offer | other
 # date — time of the conversation, note — what happened, url — link to the vacancy (optional).
 
 [[application]]
