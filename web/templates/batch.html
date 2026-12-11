@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Package · job-hunter{% endblock %}
+{% block content %}
+{{ ui.page_head("Package", count=items|length, lead="CVs and letters for the fitting vacancies of a report (Fit ≥ " ~ fit_min ~ ").") }}
+{#- PLACEHOLDER (sync step 5a): step 5b adds filters and the build / sent buttons (batch.js) over /api/batch*. -#}
+<section class="card">
+  <table class="data">
+    <thead><tr><th>Company</th><th>Title</th><th class="num">Fit</th><th>Status</th></tr></thead>
+    <tbody>{% for i in items %}
+      <tr><td>{{ i.company }}</td><td><a href="{{ i.url }}">{{ i.title }}</a></td><td class="num">{{ i.fit }}</td>
+          <td>{{ i.status|status_pill }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endblock %}

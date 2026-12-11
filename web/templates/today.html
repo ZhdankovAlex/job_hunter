@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Today · job-hunter{% endblock %}
+{% block content %}
+{{ ui.page_head("Today") }}
+{#- PLACEHOLDER (sync step 5a): step 5b replaces this page with the real Today layout. -#}
+<section class="card">
+  {{ ui.card_head("Next step") }}
+  <p><b>{{ step.title }}</b></p>
+  <p>{{ step.detail }}</p>
+  {% if step.link %}<p><a href="{{ step.link }}">{{ step.link_text }}</a></p>{% endif %}
+  <p class="muted">Week: {{ week.n }} / {{ week.goal }} · streak {{ streak.now }} (best {{ streak.best }}) · {{ rank.name }}</p>
+</section>
+{% if leads %}
+<section class="card">
+  {{ ui.card_head("Strong vacancies", leads.strong) }}
+  <ul>{% for j in leads.jobs %}<li><a href="{{ j.url }}">{{ j.title }}</a> — {{ j.company }} ({{ j.fit }}%)</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if waiting %}
+<section class="card">
+  {{ ui.card_head("Silent", waiting|length) }}
+  <ul>{% for name, days in waiting %}<li>{{ name }} — {{ days }} days</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

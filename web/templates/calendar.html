@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Calendar · job-hunter{% endblock %}
+{% block content %}
+{{ ui.page_head("Calendar", lead="A copy of the main Google Calendar. Data: /api/calendar/agenda.") }}
+{#- PLACEHOLDER (sync step 5a): step 5b adds the week / month / list views (calendar.js) over /api/calendar/agenda. -#}
+<section class="card"><p class="muted" id="cal-placeholder">The calendar view is not built yet.</p></section>
+{% endblock %}

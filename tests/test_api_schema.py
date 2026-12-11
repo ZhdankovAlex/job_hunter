@@ -18,7 +18,17 @@ from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, settings
 
 import web.app as web
-from jobhunter import config, cv_match, cvgen, levels, progress, relevance, vacancy_lookup
+from jobhunter import (
+    batch,
+    config,
+    cv_match,
+    cvgen,
+    levels,
+    progress,
+    relevance,
+    settings as jh_settings,
+    vacancy_lookup,
+)
 
 schema = schemathesis.openapi.from_asgi("/openapi.json", web.app)
 
@@ -63,6 +73,8 @@ def data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MAIL_CACHE_FILE", tmp_path / "mail_cache.json")
     monkeypatch.setattr(config, "MANUAL_APPLICATIONS_FILE", tmp_path / "applications_manual.toml")
     monkeypatch.setattr(config, "MAPPING_FILE", tmp_path / "ats_mapping.json")
+    monkeypatch.setattr(config, "GCAL_TOKEN_FILE", tmp_path / "gcal_token.json")  # missing — the calendar is not connected
+    monkeypatch.setattr(config, "GMAIL_CLIENT_FILE", tmp_path / "gmail_client.json")  # missing — no sign-in window opens
     monkeypatch.setattr(progress, "PROGRESS_FILE", tmp_path / "progress.json")
     monkeypatch.setattr(web, "ROOT", tmp_path)
     monkeypatch.setattr(web, "REPORTS", reports)
@@ -78,17 +90,24 @@ def writes(data, tmp_path, monkeypatch):
     reports = tmp_path / "reports"
     monkeypatch.setattr(config, "REPORTS_DIR", reports)  # applications.build_page -> reports/applications.html, progress.html
     monkeypatch.setattr(config, "MAIL_SYNC_FILE", tmp_path / "mail_sync.json")
+    monkeypatch.setattr(config, "GCAL_CACHE_FILE", tmp_path / "gcal_events.json")  # the calendar copy
     monkeypatch.setattr(relevance, "OVERRIDES_FILE", tmp_path / "profile_overrides.json")
     monkeypatch.setattr(progress, "HISTORY_FILE", tmp_path / "progress_history.json")
     monkeypatch.setattr(progress, "CONTROL_FILE", tmp_path / "progress_control.json")
     monkeypatch.setattr(levels, "CACHE_FILE", tmp_path / "levels_cache.json")
     monkeypatch.setattr(cv_match, "CACHE_FILE", tmp_path / "cv_text.json")  # CV PDF text cache
+    monkeypatch.setattr(batch, "BATCH_DIR", tmp_path / "batch")  # the package: what is built and sent
     monkeypatch.setattr(cvgen, "OUT_DIR", tmp_path / "cv_out")  # cover letters too: cover_letter.save puts them there
     base = tmp_path / "cv_base" / "base.toml"  # PUT /api/profile and /api/cv-base/* edit the CV base — a copy of it
     base.parent.mkdir()
     base.write_bytes(cvgen.BASE_FILE.read_bytes())
     monkeypatch.setattr(cvgen, "BASE_FILE", base)
     monkeypatch.setattr(config, "CV_BASE_FILE", base)
+    for attr in ("COMPANIES_FILE", "STAFFING_FILE", "SETTINGS_FILE"):  # "Search settings" edit copies
+        copy = tmp_path / getattr(config, attr).name
+        copy.write_bytes(getattr(config, attr).read_bytes())
+        monkeypatch.setattr(config, attr, copy)
+    monkeypatch.setattr(jh_settings, "_current", jh_settings._current)  # a write puts new settings (settings.use) — restored after
     runner = web.Runner(web.ROOT, tmp_path / "last_run.log")  # the log is in tmp
     monkeypatch.setattr(runner, "_run", lambda commands: None)  # the queue is accepted, scripts do not start
     monkeypatch.setattr(web, "runner", runner)
@@ -115,15 +134,20 @@ WRITES = write_schema.include(method=["POST", "PUT", "DELETE"])
 # rules the schema does not have: "a link or a vacancy text", "an applications run without mail has nothing
 # to run", "pattern is a valid regex". The body is valid by the schema, and the server honestly answers 422. For
 # these POSTs "a valid body is accepted" (ST202) is not checked — the rules are tested by hand below; "an invalid
-# body is rejected" and "no 500" — as for everyone
+# body is rejected" and "no 500" — as for everyone. Also: "no single { or } in the letter phrases".
 URL_OR_TEXT = {"/api/cv", "/api/cover", "/api/prep"}
-NOT_IN_SCHEMA = URL_OR_TEXT | {"/api/runs", "/api/skills"}
+NOT_IN_SCHEMA = {("POST", p) for p in URL_OR_TEXT | {"/api/runs", "/api/skills"}} | {("PUT", "/api/cv-base/cover")}
+# "Search settings": an industry from INDUSTRIES, no "|" in fields, settings.toml keys and sections, valid TOML and re: patterns
+NOT_IN_SCHEMA |= {("POST", "/api/search/companies"), ("PUT", "/api/search/companies/{name}"),
+                  ("PUT", "/api/search/staffing"), ("PUT", "/api/search/settings"), ("PUT", "/api/search/settings/{section}")}
+# "Calendar": the date matches the format but does not exist (2026-13-45), the end before the start, a window over 400 days
+NOT_IN_SCHEMA |= {("POST", "/api/calendar/agenda")}
 
 
 @WRITES.parametrize()
 @settings(max_examples=30, deadline=None, suppress_health_check=list(HealthCheck))
 def test_write_api_rejects_bad_input(case):
-    rule = case.operation.method.upper() == "POST" and case.operation.path in NOT_IN_SCHEMA
+    rule = (case.operation.method.upper(), case.operation.path) in NOT_IN_SCHEMA
     skip = [schemathesis.checks.positive_data_acceptance] if rule else []
     case.call_and_validate(excluded_checks=skip)
 
@@ -133,7 +157,15 @@ def test_write_endpoints_are_covered():
     assert {("POST", "/api/runs"), ("POST", "/api/runs/current/skip"), ("POST", "/api/runs/current/stop"),
             ("POST", "/api/cv"), ("POST", "/api/cover"), ("POST", "/api/prep"), ("POST", "/api/skills"),
             ("PUT", "/api/skills/{name}"), ("DELETE", "/api/skills/{name}"),
-            ("POST", "/api/applications/events")} <= paths
+            ("POST", "/api/applications/events"), ("POST", "/api/cv/rebuild-base"), ("PUT", "/api/profile"),
+            ("PUT", "/api/cv-base/summary"), ("PUT", "/api/cv-base/experience"), ("POST", "/api/search/companies"),
+            ("PUT", "/api/search/companies/{name}"), ("DELETE", "/api/search/companies/{name}"),
+            ("PUT", "/api/search/staffing"), ("PUT", "/api/search/settings"),
+            ("PUT", "/api/search/settings/{section}"), ("PUT", "/api/cv-base/projects"), ("PUT", "/api/cv-base/skills"),
+            ("PUT", "/api/cv-base/cover"), ("PUT", "/api/cv-base/stories"), ("POST", "/api/batch/build"),
+            ("POST", "/api/batch/sent"), ("PUT", "/api/applications/events"), ("DELETE", "/api/applications/events"),
+            ("POST", "/api/calendar/connect"), ("POST", "/api/calendar/preview"), ("POST", "/api/calendar/events"),
+            ("POST", "/api/calendar/agenda"), ("POST", "/api/market/linkedin")} <= paths
 
 
 @pytest.mark.parametrize("path", sorted(URL_OR_TEXT))

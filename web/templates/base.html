@@ -21,11 +21,12 @@
     <span class="nav-label">job-hunter</span>
   </a>
   <nav>
-    {% for key, label, icon in nav %}
+    {#- PLACEHOLDER (sync step 5a): a flat list of the section pages; step 5b replaces it with grouped sections + icons. -#}
+    {% for sec in nav + [settings_nav] %}{% for key, label, icon in sec[3] %}
     <a href="/{{ key }}" class="{{ 'on' if key == active }}" title="{{ label }}">
-      <span class="nav-ic" aria-hidden="true">{{ icon }}</span><span class="nav-label">{{ label }}</span>
+      <span class="nav-ic" aria-hidden="true">•</span><span class="nav-label">{{ label }}</span>
     </a>
-    {% endfor %}
+    {% endfor %}{% endfor %}
   </nav>
   <div class="sidenav-foot">
     <span class="run-pill" id="run-pill" hidden><i class="pulse"></i><span class="nav-label" id="run-pill-text"></span></span>

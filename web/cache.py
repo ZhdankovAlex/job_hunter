@@ -59,6 +59,12 @@ def _refresh(name: str, key: list[Any], compute: Callable[[], Any]) -> None:
         print(f"background cache recompute {name}: {e}", file=sys.stderr)
 
 
+def refreshing(name: str) -> bool:
+    """Whether a background recompute of name is going: the value cached(stale_ok=True) gives now is the previous one."""
+    thread = _refreshing.get(name)
+    return bool(thread and thread.is_alive())
+
+
 def wait_refresh(name: str, timeout: float | None = None) -> None:
     """Waits for the background recompute of name, if one is running (tests, warm-up after a run)."""
     thread = _refreshing.get(name)
