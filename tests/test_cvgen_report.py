@@ -154,3 +154,12 @@ def test_html_table_numeric_headers_align_with_cells():
         cells = re.findall(r"<td( class=\"n\")?[ >]", first.group(1))
         for i, cell in enumerate(cells[:len(heads)]):
             assert bool(cell) == bool(heads[i]), f"column {i}: td.n and th.n differ"
+
+
+def test_project_without_link_renders_in_cv():
+    """Link, kind, intro and stack are optional: the Projects section does not break and prints no empty link."""
+    proj = {"name": "notes", "requires": ["llm"], "bullets_max": 2, "bullets": [{"text": "RAG over notes.", "topics": []}]}
+    vac = cvgen.Vacancy("LLM engineer", "We build LLM agents")
+    md = cvgen._projects({"projects": [proj]}, vac, cvgen.Limits(), None)
+    assert "### notes" in md and "- RAG over notes." in md
+    assert not any(line.startswith("*[") for line in md)

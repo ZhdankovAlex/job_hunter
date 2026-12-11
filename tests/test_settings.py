@@ -126,3 +126,11 @@ def test_settings_module_imports_with_broken_file(tmp_path: Path) -> None:
     r = subprocess.run([sys.executable, "-m", "jobhunter.settings", "--check", str(bad)], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 1 and "TOML" in r.stdout, r.stderr[-2000:]
+
+
+def test_banned_companies(use_settings):
+    from jobhunter import geo
+    use_settings(banned_companies=["Globex", "Initech.ai"])
+    assert geo.banned("Globex") and geo.banned("GLOBEX Ltd") and geo.banned("Initech.ai")
+    assert geo.banned("Globex Property Management")  # the same name with a tail
+    assert not geo.banned("Glob") and not geo.banned("Acme")

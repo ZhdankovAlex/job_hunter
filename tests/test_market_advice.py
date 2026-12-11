@@ -69,3 +69,39 @@ def test_advice_order_and_count(golden):
     assert first_words == ["Your", "Frequent", "In", "Gaps", "Partly", "The", "Words", "All", "Numbers", "Long"]
     assert golden["few_numbers"][-1].startswith("Few bullets with a measurable result: 4 of 10")
     assert golden["clean"] == golden["empty"] == golden["no_bullets"] == []
+
+
+def test_advice_items_keep_texts(golden):
+    """Page rows: the same texts (the first sentence + the rest), each with importance and category."""
+    items = market_check.advice_items(CASES["everything"])
+    assert [f"{i['text']} {i['more']}".strip() for i in items] == golden["everything"]
+    assert [i["important"] for i in items] == [True, False, True, True] + [False] * 6
+    assert [i["category"] for i in items] == ["title"] * 2 + ["technologies"] * 3 + ["hygiene"] * 5
+    assert items[0]["more"] and items[0]["text"].endswith(".")
+    assert market_check.advice_items(CASES["empty"]) == []
+
+
+def test_seniority_counts_titles_without_a_level():
+    jobs = [{"title": "Senior Python Developer"}, {"title": "Python Developer"}, {"title": "Backend Engineer"}]
+    rows = market_check._seniority(jobs, market_check.Counter({"Senior": 1}), 3)
+    assert rows == [{"name": "Senior", "count": 1, "share": 33}, {"name": "no level", "count": 2, "share": 67}]
+
+
+def test_linkedin_check_finds_missing_technologies_and_role_names():
+    report = {"keywords": [{"name": "Python", "share": 90}, {"name": "Kafka", "share": 30}, {"name": "Go", "share": 5}],
+              "titles": [{"name": "Software Engineer", "share": 40}, {"name": "Python Developer", "share": 5}]}
+    result = market_check.linkedin_check(report, "Backend Engineer | Python\nI build APIs.")
+    assert result["headline"] == "Backend Engineer | Python"
+    assert result["missing"] == ["Kafka"]  # Go is rarer than LINKEDIN_MIN_SHARE
+    assert result["missing_titles"] == ["Software Engineer"]
+    assert [k["in_text"] for k in result["keywords"]] == [True, False, False]
+
+
+def test_cv_choice_is_limited_to_known_files(tmp_path, monkeypatch, use_settings):
+    """The chosen CV comes only from cv_choices: an arbitrary path from the page address is ignored."""
+    use_settings(cv={"files": ["cv/Backend.pdf", "cv/AI.pdf"], "names": ["Backend", "AI"]})
+    monkeypatch.setattr(market_check.cvgen, "OUT_DIR", tmp_path / "cv_out")
+    assert [c["label"] for c in market_check.cv_choices()] == ["Backend", "AI"]
+    assert market_check.cv_settings("cv/AI.pdf")["files"] == ["cv/AI.pdf"]
+    assert market_check.cv_settings("/etc/passwd")["files"] == ["cv/Backend.pdf", "cv/AI.pdf"]
+    assert market_check.cv_settings("")["files"] == ["cv/Backend.pdf", "cv/AI.pdf"]

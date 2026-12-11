@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from . import config, cv_match, settings
+from . import config, cv_match, cvgen, settings
 
 # which vacancies count as "your market": the role by its title
 RELEVANT_TITLE_RX = re.compile(r"back[\s-]?end|python|software engineer|software developer|platform engineer|"
@@ -48,14 +48,50 @@ BULLET_WORDS_MAX = 45  # longer — the bullet is hard to read, a candidate for 
 TOP_KEYWORDS = 30
 
 
-def _cv_texts() -> tuple[str, str, list[Path]]:
-    """(PDF CV text, cv/base.toml base text, paths to the PDFs) — the same that cv_match reads."""
+CV_OUT_CHOICES = 30  # how many fresh PDFs from cv_out/ to offer in the choice
+
+
+def cv_path(raw: str) -> Path:
+    return Path(raw) if Path(raw).is_absolute() else config.ROOT / raw
+
+
+def cv_choices() -> list[dict]:
+    """What the market can be compared with: the base PDFs from [cv].files and fresh PDFs from cv_out/ (newest first).
+
+    Returns:
+        [{value, label}]: value is a path as in [cv].files or relative to the project root (cv_out/...).
+    """
     cv = settings.get().cv
-    profile = cv_match.CvProfile(cv.model_dump())
+    choices = [{"value": raw, "label": cv.names[i] if i < len(cv.names) else Path(raw).stem}
+               for i, raw in enumerate(cv.files)]
+    out_dir = cvgen.OUT_DIR
+    pdfs = sorted(out_dir.rglob("*.pdf"), key=lambda p: -p.stat().st_mtime) if out_dir.exists() else []
+    for pdf in pdfs[:CV_OUT_CHOICES]:
+        rel = pdf.relative_to(config.ROOT).as_posix() if pdf.is_relative_to(config.ROOT) else str(pdf)
+        choices.append({"value": rel, "label": f"cv_out: {pdf.stem.replace('_', ' ')}"})
+    return choices
+
+
+def cv_settings(cv: str = "") -> dict:
+    """The [cv] section for cv_match.CvProfile: one chosen CV or, if cv is empty / not from cv_choices, all [cv].files.
+
+    The choice is only from cv_choices: a path from a page address does not read arbitrary files.
+    """
+    section = settings.get().cv.model_dump()
+    chosen = next((c for c in cv_choices() if c["value"] == cv), None) if cv else None
+    if chosen:
+        section.update(files=[chosen["value"]], names=[chosen["label"]])
+    return section
+
+
+def _cv_texts(cv: str = "") -> tuple[str, str, list[Path]]:
+    """(PDF CV text, cv/base.toml base text, paths to the PDFs) — the same that cv_match reads; cv — see cv_settings."""
+    section = cv_settings(cv)
+    profile = cv_match.CvProfile(section)
     pdf_text = "\n".join(t for _, t in profile.cvs)
     base_file = config.CV_BASE_FILE
     base_text = base_file.read_text(encoding="utf-8") if base_file.exists() else ""
-    return pdf_text, base_text, [Path(p) for p in cv.files]
+    return pdf_text, base_text, [cv_path(p) for p in section["files"]]
 
 
 def _bullets(base_text: str) -> list[str]:
@@ -109,8 +145,19 @@ def hygiene(base_text: str, pdfs: list[Path], pdf_text: str) -> dict:
     }
 
 
-def analyze(day: str = "") -> dict:
+def _seniority(jobs: list[dict], levels: Counter[str], n: int) -> list[dict]:
+    """Levels in titles, most frequent first, and "no level" last (titles with none of SENIORITY)."""
+    rows = levels.most_common()
+    bare = sum(not any(re.search(rx, j["title"], re.I) for rx in SENIORITY.values()) for j in jobs)
+    if bare:
+        rows.append(("no level", bare))
+    return [{"name": k, "count": v, "share": round(100 * v / n)} for k, v in rows]
+
+
+def analyze(day: str = "", cv: str = "") -> dict:
     """The "CV vs market" report over the vacancies of the day (by default — of the last report).
+
+    cv — which PDF to compare with (a value from cv_choices); empty — with all of [cv].files.
 
     Returns:
         {day, total, relevant, fit: {median, share80}, keywords: [...], titles: [...], seniority: [...],
@@ -123,8 +170,9 @@ def analyze(day: str = "") -> dict:
         return {"day": "", "total": 0, "relevant": 0}
     jobs = json.loads(path.read_text(encoding="utf-8"))
     relevant = [j for j in jobs if RELEVANT_TITLE_RX.search(j["title"]) and j.get("text")]
-    pdf_text, base_text, pdfs = _cv_texts()
-    profile = cv_match.CvProfile(settings.get().cv.model_dump())
+    section = cv_settings(cv)
+    pdf_text, base_text, pdfs = _cv_texts(cv)
+    profile = cv_match.CvProfile(section)
 
     core: Counter[str] = Counter()
     fits = []
@@ -135,13 +183,7 @@ def analyze(day: str = "") -> dict:
         core.update(n for n in [*holder.cv_core_have, *holder.cv_core_missing] if n in cv_match.TECH_RX)
 
     def where(name: str) -> str:
-        rx = cv_match.TECH_RX[name]
-        alias = cv_match.CV_ALIASES.get(name)
-        if rx.search(pdf_text) or (alias and re.search(alias, pdf_text, re.I)):
-            return "pdf"
-        if rx.search(base_text) or (alias and re.search(alias, base_text, re.I)):
-            return "base"
-        return ""
+        return "pdf" if _mentions(name, pdf_text) else "base" if _mentions(name, base_text) else ""
 
     n = len(relevant) or 1
     keywords = [{"name": name, "count": c, "share": round(100 * c / n), "in_cv": where(name),
@@ -169,16 +211,67 @@ def analyze(day: str = "") -> dict:
         "keywords": keywords,
         "titles": [{"name": k, "count": v, "share": round(100 * v / n),
                     "in_headline": bool(re.search(TITLE_PHRASES[k], headline, re.I))} for k, v in titles.most_common()],
-        "seniority": [{"name": k, "count": v, "share": round(100 * v / n)} for k, v in levels.most_common()],
+        "seniority": _seniority(relevant, levels, n),
         "headline": headline,
         "hygiene": hygiene(base_text, pdfs, pdf_text),
         "days": [f.stem for f in reversed(files)],
+        "cv": cv if len(section["files"]) == 1 and section["files"][0] == cv else "",
+    }
+
+
+LINKEDIN_MIN_SHARE = 10  # technologies rarer than this do not get into "what the profile lacks"
+
+
+def _mentions(name: str, text: str) -> bool:
+    """The technology name from cv_match.TECH_RX is in the text (or its synonym from CV_ALIASES)."""
+    alias = cv_match.CV_ALIASES.get(name)
+    return bool(cv_match.TECH_RX[name].search(text) or (alias and re.search(alias, text, re.I)))
+
+
+def linkedin_check(report: dict, text: str) -> dict:
+    """A LinkedIn profile against the same market: the user pastes the text (LinkedIn itself is not read).
+
+    The first non-empty line is the headline, all together — the headline and About. The check is the same as for
+    the CV: frequent market technologies in the text and role names in the headline.
+
+    Returns:
+        {headline, keywords: [{name, share, in_text}], titles: [{name, share, in_headline}],
+         missing: [frequent technologies that are absent], missing_titles: [role synonyms absent from the headline]}.
+    """
+    headline = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    keywords = [{"name": k["name"], "share": k["share"], "in_text": _mentions(k["name"], text)}
+                for k in report.get("keywords", []) if k["name"] in cv_match.TECH_RX]
+    titles = [{"name": t["name"], "share": t["share"],
+               "in_headline": bool(re.search(TITLE_PHRASES[t["name"]], headline, re.I))}
+              for t in report.get("titles", []) if t["name"] in TITLE_PHRASES]
+    return {
+        "headline": headline, "keywords": keywords, "titles": titles,
+        "missing": [k["name"] for k in keywords if not k["in_text"] and k["share"] >= LINKEDIN_MIN_SHARE],
+        "missing_titles": [t["name"] for t in titles if not t["in_headline"] and t["name"] in ROLE_SYNONYMS
+                           and t["share"] >= LINKEDIN_MIN_SHARE],
     }
 
 
 def advice(report: dict) -> list[str]:
     """Conclusions for the page: what to fix in the CV, most useful first (the order is ADVICE_RULES)."""
-    return [text for rule in ADVICE_RULES if (text := rule(report))]
+    return [text for rule, _, _ in ADVICE_RULES if (text := rule(report))]
+
+
+# the end of the first sentence: a period, a space and the start of the next one — "cv/base.toml" and "(for example, ...)" are not cut
+_SENTENCE_RX = re.compile(r"(?<=\.)\s+(?=[A-ZА-ЯЁ\"(«])")
+
+
+def advice_items(report: dict) -> list[dict]:
+    """advice() for page rows: {text — the first sentence, more — the rest (collapsed), important, category}.
+
+    Importance and category come from ADVICE_RULES; the texts do not change: text + " " + more == the advice.
+    """
+    items = []
+    for rule, important, category in ADVICE_RULES:
+        if full := rule(report):
+            text, _, more = _SENTENCE_RX.sub("\n", full, count=1).partition("\n")
+            items.append({"text": text, "more": more, "important": important, "category": category})
+    return items
 
 
 # role names: the CV generator substitutes honest backend synonyms itself (cvgen.HEADLINE_ROLES),
@@ -295,9 +388,13 @@ def _advice_long(report: dict) -> str | None:
             "one idea per bullet is better.")
 
 
-# advice rules, most useful first: role title, skills, bullet hygiene; a rule returns the text or None
-ADVICE_RULES: tuple[Callable[[dict], str | None], ...] = (
-    _advice_same_role, _advice_other_role,
-    _advice_in_base, _advice_gaps, _advice_partial,
-    _advice_pages, _advice_stop_words, _advice_same_form, _advice_numbers, _advice_long,
+# advice rules, most useful first: role title, skills, bullet hygiene; a rule returns the text or None.
+# "Important" (True) is what makes a CV not found or filtered out by skills: the title of your own role and technologies
+# absent from the PDF. The rest is a tip. The third item is the category, the label on the right of the row
+ADVICE_RULES: tuple[tuple[Callable[[dict], str | None], bool, str], ...] = (
+    (_advice_same_role, True, "title"), (_advice_other_role, False, "title"),
+    (_advice_in_base, True, "technologies"), (_advice_gaps, True, "technologies"),
+    (_advice_partial, False, "technologies"),
+    (_advice_pages, False, "hygiene"), (_advice_stop_words, False, "hygiene"), (_advice_same_form, False, "hygiene"),
+    (_advice_numbers, False, "hygiene"), (_advice_long, False, "hygiene"),
 )

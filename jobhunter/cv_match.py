@@ -136,6 +136,7 @@ _FIELD_LINE_RX = re.compile(
     r"зарплата|занятость|график|компания)\s*:", re.I)
 _MIDSENTENCE_TERM_RX =re.compile(r"(?<=[a-z0-9,;:(/] )([A-Z][A-Za-z0-9+#]{1,30}|[A-Z]{2,}[a-z]?)(?=[\s.,;:)/-]|$)")
 _TITLE_TERM_RX = re.compile(r"\b([A-Z][A-Za-z0-9+#]{1,30})\b")
+_LANG_LEVEL_RX = re.compile(r"[abc][12]\+?$")  # a CEFR language level: "English at B2+" is not a technology
 _LINK_TOKEN_RX = re.compile(r"\S\.(?:sh|com|io|ai|org|net|dev|app)|https?://")  # "odoo.sh", "github.com/…", links
 # words written with a capital letter that are neither technologies nor skills
 _GENERIC_TERMS = set("""
@@ -158,7 +159,7 @@ amsterdam america americas nasdaq israel spain london berlin paris cyprus limass
 portugal lisbon netherlands germany france canada brazil mexico singapore dubai uae tbilisi georgia armenia
 yerevan kazakhstan almaty ireland dublin switzerland zurich sweden stockholm estonia tallinn lithuania vilnius
 google microsoft apple amazon meta facebook venmo paypal openai anthropic nvidia ads netflix uber airbnb stripe
-ii iii full power id gtm salesforce codex stem phd msc bsc
+ii iii full power id gtm salesforce codex stem phd msc bsc architect architects
 """.split())
 
 
@@ -209,7 +210,7 @@ class CvProfile:
         if term not in self._term_known:
             low = term.lower()
             self._term_known[term] = bool(
-                len(term) < 2 or low in _GENERIC_TERMS or low in self._known
+                len(term) < 2 or low in _GENERIC_TERMS or low in self._known or _LANG_LEVEL_RX.match(low)
                 or re.search(rf"(?<![a-z0-9]){re.escape(low)}(?![a-z0-9])", self.cv_text)
                 or _TECH_ANY_RX.search(term))
         return self._term_known[term]

@@ -443,10 +443,16 @@ def _projects(base: dict, vac: Vacancy, limits: Limits, picks: list | None) -> l
         high = limits.project_bullets or proj.get("bullets_max", 3)
         bullets = _pick(proj["bullets"], vac, 1, high)
         _explain(proj["name"], bullets, vac, picks)
-        label = re.sub(r"^https?://", "", proj["link"])
-        md += ["", f"### {proj['name']} — {proj['kind']}", f"*[{label}]({proj['link']})*", "", proj["intro"], ""]
-        md += [f"- {b['text']}" for b in bullets]
-        md += ["", f"_{' · '.join(proj['stack'])}_"]
+        # link, kind, intro, stack are optional: a project from a web form may have no link or stack
+        link, kind = proj.get("link", ""), proj.get("kind", "")
+        md += ["", f"### {proj['name']}{f' — {kind}' if kind else ''}"]
+        if link:
+            md.append(f"*[{re.sub(r'^https?://', '', link)}]({link})*")
+        if proj.get("intro"):
+            md += ["", proj["intro"]]
+        md += ["", *(f"- {b['text']}" for b in bullets)]
+        if proj.get("stack"):
+            md += ["", f"_{' · '.join(proj['stack'])}_"]
     return ["", "## Projects", *md] if md else []
 
 

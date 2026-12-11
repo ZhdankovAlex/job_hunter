@@ -70,6 +70,10 @@ Staffing (`staffing_blacklist.txt`): staffing agencies and marketplaces (names a
 with "Contract" in the title, and texts that mention outstaffing / outsourcing / "for one of our clients" go to the
 "Staffing/outsourcing" appendix.
 
+`banned_companies` in `settings.toml`: companies you never apply to. Their vacancies (and the same name with a
+tail, e.g. "Acme Labs" for the entry "Acme") appear nowhere: not in the report, not in the rejected list, not in the
+top and Telegram. Brands of one company are separate entries.
+
 The same vacancy (company + title) in several locations is merged into one row.
 
 ## Experience and an office with relocation

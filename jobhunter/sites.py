@@ -459,6 +459,312 @@ def cryptocurrencyjobs(http: HttpClient) -> Iterator[Job]:
 
 
 
+def _rss_items(http: HttpClient, url: str, name: str) -> Iterator[Any]:
+    """The <item> elements of an RSS feed; broken XML is a FetchError."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(_get(http, url))
+    except ET.ParseError as e:
+        raise FetchError(f"{name}: could not parse RSS ({e})")
+    yield from root.iter("item")
+
+
+def _rss_date(value: str | None) -> datetime | None:
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return parsedate_to_datetime(value or "")
+    except (TypeError, ValueError):
+        return None
+
+
+# We Work Remotely: category RSS; the feed has full texts, full-stack holds hundreds of vacancies (~3 MB)
+WWR_FEEDS = ("remote-back-end-programming-jobs", "remote-full-stack-programming-jobs")
+
+
+def weworkremotely(http: HttpClient) -> Iterator[Job]:
+    """We Work Remotely: RSS of the back-end and full-stack categories, all vacancies are remote; <region> is where one may live."""
+    seen: set[str] = set()
+    for feed in WWR_FEEDS:
+        for item in _rss_items(http, f"https://weworkremotely.com/categories/{feed}.rss", "weworkremotely"):
+            company, sep, title = (item.findtext("title") or "").partition(": ")
+            if not sep:  # a title without "Company: " has no company
+                company, title = "", company
+            url = item.findtext("link") or ""
+            if not url or url in seen or not filters.title_candidate(title):
+                continue
+            seen.add(url)
+            region = (item.findtext("region") or "").strip()
+            yield Job(
+                company=company.strip(),
+                title=title.strip(),
+                location="Remote, Worldwide" if region in ("", "Anywhere in the World") else f"Remote - {region}",
+                url=url,
+                posted=_rss_date(item.findtext("pubDate")),
+                description=html_to_text(item.findtext("description")),
+                remote=True,
+                employment=(item.findtext("type") or "").lower(),
+                source="weworkremotely",
+            )
+
+
+def _pyjobs_summary(text: str) -> tuple[str, str]:
+    """(company, work format) from "<title> at <company>. <format> · <city> · <employment> · <pay>.".
+
+    No regex: a company name may contain ". " ("Brut. France") and a lazy search for " at " is quadratic.
+    """
+    head, _, chips = text.strip().rstrip(".").rpartition(". ")
+    return head.rpartition(" at ")[2].strip(), chips.partition(" · ")[0].strip()
+
+
+PYJOBS_MAX_DETAILS = 30  # vacancy pages per run: ~100 vacancies in the feed, remote with a fitting title are 20-40
+
+
+def pyjobs(http: HttpClient) -> Iterator[Job]:
+    """PyJobs: RSS of the latest 100 vacancies; only remote ones with a fitting title are opened (JSON-LD JobPosting).
+
+    "Geo remote" is remote from the countries of applicantLocationRequirements, "Fully remote" is from anywhere.
+    Office and Hybrid are skipped: the feed only has a city and PyJobs does not state relocation.
+    """
+    budget = PYJOBS_MAX_DETAILS
+    for item in _rss_items(http, "https://www.pyjobs.com/rss", "pyjobs"):
+        title = html.unescape(item.findtext("title") or "").strip()  # CDATA holds "&amp;"
+        url = item.findtext("link") or ""
+        summary = html.unescape(item.findtext("description") or "")
+        company, mode = _pyjobs_summary(summary)
+        if not url or "remote" not in mode.lower() or not filters.title_candidate(title):
+            continue
+        if budget <= 0:
+            break
+        budget -= 1
+        data = _jsonld(_get(http, url), "JobPosting")
+        countries = [str(p.get("name") or "") for p in data.get("applicantLocationRequirements") or []
+                     if isinstance(p, dict) and p.get("name")]
+        if countries:
+            location = "Remote - " + ", ".join(countries)
+        else:
+            location = "Remote, Worldwide" if mode == "Fully remote" else "Remote"
+        org, pay = data.get("hiringOrganization") or {}, data.get("baseSalary") or {}
+        value = pay.get("value") or {}
+        yield Job(
+            company=str(org.get("name") or company),
+            title=title,
+            location=location,
+            url=url,
+            posted=parse_date(data.get("datePosted")) or _rss_date(item.findtext("pubDate")),
+            description=html_to_text(data.get("description")) or summary.strip(),
+            remote=True,
+            employment=str(data.get("employmentType") or "").replace("_", "-").lower(),
+            salary=_salary_range(value.get("minValue"), value.get("maxValue"), pay.get("currency"),
+                                 str(value.get("unitText") or "year")),
+            source="pyjobs",
+        )
+
+
+def _salary_range(low: object, high: object, currency: object, period: str = "year") -> str:
+    """"USD 85,000–179,000 / year" from the bounds of a range; empty when there are no numbers."""
+    nums = [int(float(v)) for v in (low, high) if isinstance(v, int | float | str) and str(v).replace(".", "", 1).isdigit()]
+    if not nums:
+        return ""
+    amount = f"{min(nums):,}–{max(nums):,}" if len(set(nums)) > 1 else f"{nums[0]:,}"
+    return f"{currency or ''} {amount} / {period.lower()}".strip()
+
+
+_WEB3_ROW_RX = re.compile(r"<tr data-jobid=\d+ onclick=\"tableTurboRowClick\(event, '(/[^']+)'\)")
+
+
+def web3career(http: HttpClient) -> Iterator[Job]:
+    """web3.career: JobPosting JSON-LD right on the list page, the links are in the table rows in the same order."""
+    cfg = _boards()
+    base = cfg.get("web3career_url", "")
+    if not base:
+        return
+    for page_no in range(1, int(cfg.get("web3career_pages", 3)) + 1):
+        page = _get(http, base + (f"?page={page_no}" if page_no > 1 else ""))
+        links = _WEB3_ROW_RX.findall(page)
+        postings = []
+        for raw in _JSONLD_RX.findall(page):
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("@type") == "JobPosting":
+                postings.append(data)
+        if not links:
+            break
+        if len(links) != len(postings):  # without a "link - markup" pair we cannot tell whose vacancy is whose
+            raise FetchError(f"web3career: page {page_no}: {len(links)} rows, {len(postings)} JobPosting")
+        for path, p in zip(links, postings, strict=True):
+            address = (p.get("jobLocation") or {}).get("address") or {}
+            country = str(address.get("addressCountry") or "")
+            anywhere = country in ("", "Anywhere")
+            place = ", ".join(dict.fromkeys(filter(None, [str(address.get("addressLocality") or ""), country])))
+            pay = ((p.get("baseSalary") or {}).get("value") or {})
+            yield Job(
+                company=html.unescape(str((p.get("hiringOrganization") or {}).get("name") or "")),
+                title=html.unescape(str(p.get("title") or "")),
+                location="Remote" if anywhere else place,
+                url="https://web3.career" + path,
+                posted=parse_date(p.get("datePosted")),
+                description=html_to_text(p.get("description")),
+                remote=True if anywhere else None,
+                employment=str(p.get("employmentType") or ""),
+                salary=_salary_range(pay.get("minValue"), pay.get("maxValue"),
+                                     (p.get("baseSalary") or {}).get("currency"), str(pay.get("unitText") or "year")),
+                source="web3.career",
+            )
+
+
+_EURJ_LOC_RX = re.compile(r"<loc><!\[CDATA\[(https://euremotejobs\.com/job/([a-z0-9-]+)/?)\]\]></loc>")
+_EURJ_PRIORITY_RX = re.compile(r"python|back-?end|django|fastapi")
+_EURJ_MANY_COUNTRIES = 8  # a longer list is shortened (there can be 170 countries) to keep the report small
+
+
+def euremotejobs(http: HttpClient) -> Iterator[Job]:
+    """EU Remote Jobs: addresses from job_listing-sitemap.xml (the latest ~1000), text and countries from JSON-LD JobPosting.
+
+    Search filters (`?search_*`) are closed in robots.txt, so the slug is checked against the title filter, python/backend
+    first, and at most `euremotejobs_max_details` pages are opened. Their remote is almost always bound to countries
+    (`applicantLocationRequirements`); a long list is shortened to the first five countries and "N other countries".
+    """
+    cfg = _boards()
+    url = cfg.get("euremotejobs_sitemap", "")
+    if not url:
+        return
+    slugs = [(link, slug) for link, slug in _EURJ_LOC_RX.findall(_get(http, url))
+             if filters.title_candidate(slug.replace("-", " "))]
+    slugs.sort(key=lambda pair: not _EURJ_PRIORITY_RX.search(pair[1]))  # stable: sitemap order inside the groups
+    for link, _slug in slugs[: int(cfg.get("euremotejobs_max_details", 40))]:
+        posting = _jsonld(_get(http, link), "JobPosting")
+        job = _posting_job(posting, link, "euremotejobs")
+        if not job:
+            continue
+        countries = [str(c.get("name")) for c in posting.get("applicantLocationRequirements") or []
+                     if isinstance(c, dict) and c.get("name")]
+        if job.remote and len(countries) > _EURJ_MANY_COUNTRIES:
+            # not "Europe": there are worldwide lists (170 countries) and one-region lists (Latin America)
+            job.location = f"Remote - {', '.join(countries[:5])} and {len(countries) - 5} other countries"
+        yield job
+
+
+def _posting_job(p: dict, link: str, source: str) -> Job | None:
+    """A Job from the JSON-LD JobPosting of a vacancy page; None if there is none or the title does not fit."""
+    title = html.unescape(str(p.get("title") or "")).strip()
+    if not title or not filters.title_candidate(title):
+        return None
+    countries = [str(c.get("name") or "") for c in p.get("applicantLocationRequirements") or []
+                 if isinstance(c, dict) and c.get("name")]
+    remote = p.get("jobLocationType") == "TELECOMMUTE"
+    offices = p.get("jobLocation") or []
+    # an office list may be all cities x all countries ("Berlin, DE", "Germany, Germany"): take the unique ones
+    cities: dict[str, None] = {}
+    countries_at: dict[str, None] = {}
+    for office in offices if isinstance(offices, list) else [offices]:
+        address = office.get("address") if isinstance(office, dict) else None
+        if not isinstance(address, dict):
+            continue
+        country = address.get("addressCountry") or ""
+        if isinstance(country, dict):
+            country = country.get("name") or ""
+        cities.setdefault(str(address.get("addressLocality") or ""), None)
+        countries_at.setdefault(str(country), None)
+    cities.pop("", None)
+    place = ", ".join(filter(None, ["/".join(cities), *(c for c in countries_at if c not in cities)]))
+    remote_at = "Remote - " + ", ".join(countries) if countries else "Remote"
+    pay = p.get("baseSalary") or {}
+    value = pay.get("value") or {} if isinstance(pay, dict) else {}
+    return Job(
+        company=html.unescape(str((p.get("hiringOrganization") or {}).get("name") or "")),
+        title=title,
+        location=remote_at if remote else place,
+        url=link,
+        posted=parse_date(p.get("datePosted")),
+        description=html_to_text(p.get("description")),
+        remote=remote or None,
+        employment=str(p.get("employmentType") or "").replace("_", "-").lower(),
+        salary=_salary_range(value.get("minValue"), value.get("maxValue"), pay.get("currency"),
+                             str(value.get("unitText") or "year")) if isinstance(value, dict) else "",
+        source=source,
+    )
+
+
+# --- Hacker News "Ask HN: Who is hiring?" (through the Algolia HN Search API) ---------------
+
+HN_API = "https://hn.algolia.com/api/v1"
+HN_QUERIES = ("python", "backend")  # full-text search over the thread comments; duplicates by id are dropped
+HN_MAX_AGE_DAYS = 40  # the thread comes out on the 1st; last month's is not read, its vacancies are dead
+_HN_LOC_RX = re.compile(r"remote|onsite|on-site|hybrid|in[- ]office|relocat", re.I)
+_HN_ROLE_RX = re.compile(r"engineer|developer|programmer|architect|\bswe\b|backend|full[- ]?stack|python|"
+                         r"platform|\bml\b|\bai\b", re.I)
+_HN_NOT_PLACE_RX = re.compile(r"https?:|www\.|[$€£¥₹]|\d|full[- ]?time|part[- ]?time|contract|intern|equity|"
+                              r"visa|salary|roles?\b|hiring|apply", re.I)
+
+
+def _hn_header(comment_html: str) -> list[str]:
+    """The first line of a comment "Company | Role | Where | ..." as pieces, without HTML."""
+    first = re.split(r"<p>", comment_html or "", maxsplit=1)[0]
+    text = html.unescape(re.sub(r"<[^>]+>", " ", first))
+    return [p for p in (re.sub(r"\s+", " ", s).strip() for s in text.split("|")) if p]
+
+
+def hn_whoishiring(http: HttpClient) -> Iterator[Job]:
+    """The latest "Who is hiring?" thread by whoishiring: top comments with python/backend, one vacancy per comment.
+
+    Algolia returns all matches in one request (hn.algolia.com has no robots.txt; the official Firebase API
+    is closed by robots.txt and needs one request per comment).
+    """
+    r = http.get(f"{HN_API}/search_by_date", params={"tags": "story,author_whoishiring", "hitsPerPage": "6"},
+                 timeout=30)
+    if r.status_code != 200:
+        log.warning("hn: thread list - HTTP %s", r.status_code)
+        return
+    threads = [s for s in r.json().get("hits", []) if s.get("title", "").startswith("Ask HN: Who is hiring?")]
+    if not threads:
+        return
+    story = max(threads, key=lambda s: s.get("created_at", ""))
+    started = parse_date(story.get("created_at"))
+    if started and (datetime.now(UTC) - started).days > HN_MAX_AGE_DAYS:
+        return
+    story_id = str(story["objectID"])
+    seen: set[str] = set()
+    for query in HN_QUERIES:
+        r = http.get(f"{HN_API}/search", params={"tags": f"comment,story_{story_id}", "query": query,
+                                                 "hitsPerPage": "1000"}, timeout=30)
+        if r.status_code != 200:
+            log.warning("hn: thread %s, query %s - HTTP %s", story_id, query, r.status_code)
+            continue
+        for hit in r.json().get("hits", []):
+            cid = str(hit.get("objectID", ""))
+            if str(hit.get("parent_id")) != story_id or cid in seen:  # replies in the thread are not vacancies
+                continue
+            seen.add(cid)
+            parts = _hn_header(hit.get("comment_text", ""))
+            if len(parts) < 2:
+                continue
+            company = parts[0]
+            if company.startswith("http"):
+                company = re.sub(r"^https?://(?:www\.)?|/.*$", "", company)
+            company = re.sub(r"\s*\((?:\s*https?://|YC\b)[^)]*\)?", "", company).strip()  # "Acme (YC S18)"
+            rest = parts[1:]
+            title = next((p for p in rest if _HN_ROLE_RX.search(p) and not _HN_LOC_RX.search(p)), rest[0])
+            if not filters.title_candidate(title):
+                continue
+            # where to work: pieces with remote/onsite/hybrid and place-like pieces ("Berlin, Germany"), no pay, links, roles
+            location = " | ".join(p for p in rest if p != title and (_HN_LOC_RX.search(p) or (
+                len(p) <= 60 and not _HN_ROLE_RX.search(p) and not _HN_NOT_PLACE_RX.search(p))))
+            yield Job(
+                company=company,
+                title=title,
+                location=location,
+                url=f"https://news.ycombinator.com/item?id={cid}",
+                posted=parse_date(hit.get("created_at")),
+                description=html_to_text(hit.get("comment_text", "")),
+                remote=True if re.search(r"remote", location, re.I) else None,
+                source="hn",
+            )
+
+
 def rivian(http: HttpClient) -> Iterator[Job]:
     """Rivian: a career site on iCIMS/Jibe returns vacancies as JSON (/api/jobs), the text is in the response."""
     seen = 0
@@ -842,6 +1148,11 @@ SOURCES.update({
     "justjoin.it": justjoin,
     "remote.com": remotecom,
     "cryptocurrencyjobs": cryptocurrencyjobs,
+    "weworkremotely": weworkremotely,
+    "pyjobs": pyjobs,
+    "web3.career": web3career,
+    "euremotejobs": euremotejobs,
+    "hn": hn_whoishiring,
 })
 
 

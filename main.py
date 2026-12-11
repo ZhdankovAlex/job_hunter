@@ -490,7 +490,7 @@ def _stage_filter(ctx: RunContext) -> None:
 
 
 def _stage_freehire_texts(ctx: RunContext) -> None:
-    """freehire: the full text for candidates and a check by it; at the end blocked_urls are dropped."""
+    """freehire: the full text for candidates and a check by it; at the end blocked_urls and the ban list are dropped."""
     progress.count(matched=len(ctx.matched))
     progress.start("freehire_texts")
     candidates = ctx.fh_candidates = _freehire_candidates(ctx)[: int(ctx.fh_settings.get("descriptions_top", 200))]
@@ -511,7 +511,8 @@ def _stage_freehire_texts(ctx: RunContext) -> None:
     ctx.fh.diagnose_empty()
 
     blocked_urls = {keys.norm_url(u) for u in settings.get().blocked_urls}
-    ctx.matched = [j for j in ctx.matched if keys.norm_url(j.url) not in blocked_urls]
+    ctx.matched = [j for j in ctx.matched if keys.norm_url(j.url) not in blocked_urls and not geo.banned(j.company)]
+    ctx.rejected = [j for j in ctx.rejected if not geo.banned(j.company)]
 
 
 def _freehire_candidates(ctx: RunContext) -> list:
@@ -593,6 +594,8 @@ def _stage_telegram(ctx: RunContext) -> None:
     lookups = {"new": 0}  # how many new companies were already looked up on ATS in this run (limit TG_BOARD_LOOKUPS)
     for job in tg_all:
         progress.step(f"@{job.channel}: {job.title}")
+        if geo.banned(job.company):
+            continue
         verify.check(job, job.text, job.full_text)
         # the post passed on a short text (a digest with a link to wantapply etc.) — take the full text from
         # the company board and check again: requirements like office or language are only there

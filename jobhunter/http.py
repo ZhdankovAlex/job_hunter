@@ -29,6 +29,10 @@ class FetchError(Exception):
     pass
 
 
+class HostSkipped(FetchError):
+    """The host is turned off until the end of the run (persistent 429 or not responding): the request was not even sent."""
+
+
 class RobotsDisallowed(FetchError):
     pass
 
@@ -163,12 +167,25 @@ class HttpPostClient(HttpClient, Protocol):
 
 
 _REDIRECT_CODES = {301, 302, 303, 307, 308}
+_META_CHARSET_RX = re.compile(rb"""<meta[^>]{0,200}?charset=["']?([\w-]+)""", re.I)
+
+
+def _fix_encoding(r: requests.Response) -> None:
+    """text/* without a charset in the header: requests takes ISO-8859-1 and breaks Cyrillic and other non-Latin text.
+
+    Take the charset from the <meta> at the top of the page, and if there is none, UTF-8.
+    """
+    if r.encoding != "ISO-8859-1" or "charset" in r.headers.get("Content-Type", "").lower():
+        return
+    meta = _META_CHARSET_RX.search(r.content[:4096])
+    r.encoding = meta.group(1).decode() if meta else "utf-8"
 
 
 class Http:
     # this many requests in a row ended with a timeout / network error — the host is down; a dead
     # host with 3 retries x 40 s per company can stretch a run to hours, so stop calling it
     UNREACHABLE_AFTER = 2
+    RATE_LIMITED_AFTER = 3  # requests in a row that used up their retries on 429
     # redirects in a row per request (as in browsers and RFC 9309 for robots.txt — 5); more — FetchError
     MAX_REDIRECTS = 5
 
@@ -303,11 +320,11 @@ class Http:
             check_public_url(url)  # before robots.txt: otherwise robots.txt would be fetched from a local address
         self._check_robots(url)
         host = urlsplit(url).netloc
-        if self._rate_limited.get(host, 0) >= 3:
+        if self._rate_limited.get(host, 0) >= self.RATE_LIMITED_AFTER:
             # the host keeps answering 429 — leave it alone until the end of the run
-            raise FetchError(f"{url}: host turned off until the next run (429)")
+            raise HostSkipped(f"{url}: host turned off until the next run (429)")
         if self._unreachable.get(host, 0) >= self.UNREACHABLE_AFTER:
-            raise FetchError(f"{url}: host is not responding — skipped until the end of the run")
+            raise HostSkipped(f"{url}: host is not responding — skipped until the end of the run")
         last: str | None = None
         network_error = False
         for attempt in range(3):
@@ -332,9 +349,15 @@ class Http:
                 continue
             self._rate_limited[host] = 0
             self._unreachable[host] = 0
+            _fix_encoding(r)
             return r
         if last == "HTTP 429":
-            self._rate_limited[host] = self._rate_limited.get(host, 0) + 1
+            with self._guard:
+                self._rate_limited[host] = self._rate_limited.get(host, 0) + 1
+                limited = self._rate_limited[host] == self.RATE_LIMITED_AFTER
+            if limited:
+                log.warning("%s answers 429 (%d requests in a row) — requests to it are skipped until the end of the run",
+                            host, self.RATE_LIMITED_AFTER)
         if network_error:
             with self._guard:
                 self._unreachable[host] = self._unreachable.get(host, 0) + 1

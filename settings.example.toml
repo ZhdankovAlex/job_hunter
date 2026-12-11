@@ -16,6 +16,9 @@ exclude_countries = []
 # Companies where you know someone for a referral — the "🤝 referral possible" mark.
 referral_companies = []
 
+# Ban list: vacancies of these companies (and of their brands, as separate entries) are shown nowhere.
+banned_companies = []
+
 # Links to vacancies that should not be shown (from any source).
 blocked_urls = []
 
@@ -148,6 +151,12 @@ justjoin_url = "https://justjoin.it/job-offers/all-locations/python?workplace=re
 # remote.com: the search query and the number of pages of 20 vacancies
 remotecom_query = "python"
 remotecom_pages = 3
+# web3.career: a section with JSON-LD in the list (without page=), pages of 15 vacancies
+web3career_url = "https://web3.career/python-jobs"
+web3career_pages = 3
+# EU Remote Jobs: the vacancy sitemap (the latest ~1000); at most max_details pages are opened, python/backend first
+euremotejobs_sitemap = "https://euremotejobs.com/job_listing-sitemap.xml"
+euremotejobs_max_details = 40
 
 # --- Big companies (jobhunter/bigtech.py): their own career sites ---------------------------
 # A vacancy in another country gets into the report only with paid relocation (a marker in the text),

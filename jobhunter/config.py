@@ -59,6 +59,8 @@ WORKERS = 8 # threads are limited by the per-host rate, not by each other
 
 # After how many days to search again for a slug of companies not found on any ATS
 RECHECK_NOT_FOUND_DAYS = 30
+# + up to 13 days by the name hash (ats.recheck_days): companies checked on one day are not rechecked all at once
+RECHECK_SPREAD_DAYS = 14
 
 ARBEITNOW_PAGES = 5
 
@@ -189,7 +191,8 @@ RELOC_NEEDS_PYTHON_TITLE_RX = re.compile(
 
 # --- Role filter for ALL sections -------------------------------------------
 ROLE_EXCLUDE_RX = re.compile(
-    r"\bhpc\b|network|solutions? architect|"
+    # Solutions Architect is presales; but "AI Solutions Architect / Lead AI Engineer" is development, it is kept
+    r"\bhpc\b|network|^(?!.*\b(?:engineer|developer)\b).*solutions? architect|"
     r"advocate|recruit\w*|\bsales\b|support|manager|director|\bhead of\b|designer|\bqa\b|"
     r"quality assurance|тестировщик|менеджер|руководител",
     I,

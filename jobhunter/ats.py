@@ -4,6 +4,7 @@ import logging
 import re
 import threading
 import xml.etree.ElementTree as ET
+import zlib
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from email.utils import parsedate_to_datetime
@@ -13,7 +14,7 @@ from typing import Any
 from . import config, settings
 from .companies import slug_candidates
 from .fsutil import atomic_write_text
-from .http import FetchError, HttpClient
+from .http import FetchError, HostSkipped, HttpClient
 from .models import Company, Job, html_to_text, parse_date
 
 log = logging.getLogger(__name__)
@@ -226,6 +227,12 @@ DETAIL_FETCH_LIMIT = 8  # how many vacancy pages to open per company (BambooHR, 
 DISCOVERABLE = ("greenhouse", "lever", "ashby", "workable")
 
 
+def recheck_days(company: str) -> int:
+    """After how many days to search again for the board of a company that has none. Per company (a stable
+    hash of the name): companies checked on one day are not all rechecked in one run."""
+    return config.RECHECK_NOT_FOUND_DAYS + zlib.crc32(company.encode("utf-8")) % config.RECHECK_SPREAD_DAYS
+
+
 # answer of a closed board: access denied / deleted, or an HTML page instead of JSON (BambooHR, Teamtailor)
 _BOARD_CLOSED_RX = re.compile(r"HTTP (?:401|403|410)\b|(?:bamboohr|teamtailor)/\S+: could not parse")
 
@@ -324,10 +331,17 @@ class AtsClient:
         """
         empty_hit: str | None = None
         had_errors = False
+        platforms = list(DISCOVERABLE)
         for slug in slug_candidates(company.name):
-            for platform in DISCOVERABLE:
+            for platform in list(platforms):
                 try:
                     jobs = self._fetch(platform, slug, company)
+                except HostSkipped:
+                    # the host is off until the end of the run (http logs one line about it): stop trying this
+                    # platform, and do not cache "not found" (had_errors)
+                    had_errors = True
+                    platforms.remove(platform)
+                    continue
                 except FetchError as e:
                     had_errors = True
                     log.warning("%s: %s", company.name, e)
@@ -354,7 +368,7 @@ class AtsClient:
             with self.lock:
                 self.mapping[company.name] = {"platform": None, "checked_at": date.today().isoformat(), "gone": board}
             log.warning("%s: board %s is gone, no new one found — no board, next check in %d days",
-                        company.name, board, config.RECHECK_NOT_FOUND_DAYS)
+                        company.name, board, recheck_days(company.name))
         return jobs or []
 
     def jobs_for(self, company: Company, rediscover: bool = False, quiet: bool = False) -> list[Job]:
@@ -373,7 +387,8 @@ class AtsClient:
                 jobs = self._fetch(entry["platform"], entry["slug"], company)
             except FetchError as e:
                 if not _BOARD_CLOSED_RX.search(str(e)):
-                    log.warning("%s: %s", company.name, e)
+                    # a disabled host is one line from http for the whole run, not one per company
+                    log.log(logging.INFO if isinstance(e, HostSkipped) else logging.WARNING, "%s: %s", company.name, e)
                     self.failures[company.name] = f"request error: {e}"
                     return []
                 jobs = None  # 401/403/410 or HTML instead of data (BambooHR, Teamtailor) — the board is closed
@@ -384,7 +399,7 @@ class AtsClient:
         if entry and entry.get("manual"):
             return []  # marked by hand as "own page / check by hand" — the slug is not guessed
         checked = entry and (entry.get("checked_at") or entry.get("found_at"))
-        if checked and (today - date.fromisoformat(checked)).days < config.RECHECK_NOT_FOUND_DAYS:
+        if checked and (today - date.fromisoformat(checked)).days < recheck_days(company.name):
             return []
 
         platform, slug, jobs, had_errors = self._discover(company)

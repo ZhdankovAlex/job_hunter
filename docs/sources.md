@@ -66,13 +66,20 @@ parameters are in `settings.toml` → `[freehire]`.
 - A vacancy found both on freehire and on an ATS is shown once with the source `freehire + greenhouse`;
   the link always points to the original.
 
+`python -m jobhunter.freehire_companies` is a one-off search for new companies: the freehire catalog filtered by
+`CATALOG_FILTER` / `JOBS_FILTER` (edit them in the module), minus companies from `companies.txt`, the applications
+log and `banned_companies`, with remote Python vacancies now. It is not part of a run.
+
 ## Aggregators and job boards
 
 - Arbeitnow, Remote OK, Himalayas (`jobhunter/aggregators.py`). Himalayas' `robots.txt` disallows `page=`,
   so instead of paging the script runs several narrow queries (`HIMALAYAS_QUERIES`), one fresh page each;
   with `[home].iso` set, it also searches the home country.
 - Job boards in `jobhunter/sites.py` (addresses and page counts in `settings.toml` → `[boards]`):
-  Remote Rocketship, Brenxor, justjoin.it, remote.com, Cryptocurrency Jobs (RSS), relocate.me.
+  Remote Rocketship, Brenxor, justjoin.it, remote.com, Cryptocurrency Jobs (RSS), relocate.me, We Work Remotely
+  (RSS of two categories), PyJobs (RSS, then the JSON-LD of remote vacancies only), web3.career (JSON-LD in the list),
+  EU Remote Jobs (sitemap, python/backend titles first, at most `euremotejobs_max_details` pages) and the monthly
+  Hacker News "Who is hiring?" thread (Algolia API, `hn`).
   Russian-language boards: Habr Career and HireHi (disabled by default in `[sources].disabled`).
 - Company sites without a public ATS, as examples of adapters: Aiven (`aiven.io/careers/job.data`), Bolt, fin.dev,
   Gurtam, Rivian and Paychex (iCIMS Jibe JSON), 01.tech (disabled by default — remove a name from `[sources].disabled`
