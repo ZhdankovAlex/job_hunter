@@ -68,7 +68,9 @@ def cv_choices() -> list[dict]:
     pdfs = sorted(out_dir.rglob("*.pdf"), key=lambda p: -p.stat().st_mtime) if out_dir.exists() else []
     for pdf in pdfs[:CV_OUT_CHOICES]:
         rel = pdf.relative_to(config.ROOT).as_posix() if pdf.is_relative_to(config.ROOT) else str(pdf)
-        choices.append({"value": rel, "label": f"cv_out: {pdf.stem.replace('_', ' ')}"})
+        # new layout: company and role are in the vacancy folder name, the file name holds only the candidate's name
+        own = pdf.parent != out_dir and not re.fullmatch(r"\d{4}-\d\d-\d\d", pdf.parent.name)
+        choices.append({"value": rel, "label": f"cv_out: {(pdf.parent.name if own else pdf.stem).replace('_', ' ')}"})
     return choices
 
 

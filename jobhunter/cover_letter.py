@@ -63,7 +63,8 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
     missing = list(holder.cv_core_missing)[:2]
 
     lines = [cover["greeting"].format(**fmt), ""]
-    intro = cover.get("intro") or base["summary"]["intro"]
+    # a custom letter intro is a template too ({company}, {title}); the first Summary sentence is used as is
+    intro = cover["intro"].format(**fmt) if cover.get("intro") else base["summary"]["intro"]
     if style == "short":
         lines += [f"{intro} {cover['opening'].format(**fmt)}", "", cover["lead_short"].format(**fmt)]
         lines += [f"- {a['text']}" for a in achievements]
@@ -96,9 +97,11 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
 
 
 def save(result: dict, out_dir: Path | None = None) -> Path:
-    """The letter goes to cv_out/<date>/<company>_<role>_cover_<style>.txt — next to the CV for the same vacancy."""
-    out_dir = out_dir or cvgen.OUT_DIR / date.today().isoformat()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{cvgen.slug(result['company'])}_{cvgen.slug(result['title'])}_cover_{result['style']}.txt"
+    """The letter goes to cv_out/<date>/<Company>_<Role>/<Name>_<Role>_cover_<style>.txt — next to the CV for the same
+    vacancy (out_dir is the day folder)."""
+    folder = cvgen.vacancy_dir(out_dir or cvgen.OUT_DIR / date.today().isoformat(), result["company"], result["title"])
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = cvgen.cv_stem(cvgen.load_base(), result["title"]).removesuffix("_CV")
+    path = folder / f"{stem}_cover_{result['style']}.txt"
     path.write_text(result["text"] + "\n", encoding="utf-8")
     return path

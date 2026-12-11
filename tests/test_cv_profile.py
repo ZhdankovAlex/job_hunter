@@ -115,3 +115,20 @@ def test_profile_page_and_api_reach_cv(base, monkeypatch):
     assert "# JOHN ROE" in md and "john@example.com · Springfield" in md and "[gh](https://github.com/roe)" in md
     bad = http.put("/api/profile", json={"name": "X", "email": "nope"})
     assert bad.status_code == 422 and bad.json()["detail"][0]["loc"] == ["body", "email"]  # the pattern is in the API schema
+
+
+def test_save_role_keeps_headline_tail_and_other_roles(base):
+    assert cv_profile.read()["role"] == "Senior Backend Engineer"
+    before = tomllib.loads(base.read_text(encoding="utf-8"))["headline"]
+    cv_profile.save("JANE DOE", "", "", "", [], role="")  # empty — [headline] as it was
+    assert tomllib.loads(base.read_text(encoding="utf-8"))["headline"] == before
+
+    base.write_text(base.read_text(encoding="utf-8").replace('ai = "Senior Backend Engineer |', 'ai = "AI Engineer |'),
+                    encoding="utf-8")
+    assert cv_profile.save("JANE DOE", "", "", "", [], role="Staff Engineer")["role"] == "Staff Engineer"
+    headline = tomllib.loads(base.read_text(encoding="utf-8"))["headline"]
+    assert headline["backend"] == "Staff Engineer | Python · PostgreSQL"
+    assert headline["ai"] == "AI Engineer | Python · PostgreSQL · LLM / RAG"  # ai has its own role — left alone
+
+    with pytest.raises(ValueError, match="no \"\\|\""):
+        cv_profile.save("JANE DOE", "", "", "", [], role="A | B")

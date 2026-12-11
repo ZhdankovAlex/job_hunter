@@ -71,7 +71,7 @@ def test_build_and_sent(env):
     item = batch.build_item(url)
     assert item["cv"] == "cv_out/batch/x.pdf" and item["cover"].endswith("_cover_short.txt")
     assert built == [("Acme", tmp_path / "cv_out" / "batch" / "2026-12-03")]
-    cover = (tmp_path / "cv_out" / "batch" / "2026-12-03").glob("*_cover_short.txt")
+    cover = (tmp_path / "cv_out" / "batch" / "2026-12-03").glob("*/*_cover_short.txt")  # inside the vacancy folder
     assert "Acme" in next(cover).read_text(encoding="utf-8")
     item = batch.mark_sent(url)
     assert item["sent"] and item["cv"]  # the mark does not wipe what is built

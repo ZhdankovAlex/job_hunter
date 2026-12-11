@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -671,7 +672,7 @@ def build_cv(company: str, title: str, text: str, url: str = "", one_page: bool 
     Args:
         company, title, text, url: the vacancy (the text as full as possible: the selection is based on it).
         one_page: the one-page variant (shorter Summary and company descriptions, fewer bullets and skills).
-        out_dir: where to put the files; cv_out/<date>/ by default.
+        out_dir: the day folder; files go into its <Company>_<Role>/ subfolder (cv_out/<date>/ by default).
 
     Returns:
         {md, pdf, html, pages, fit, missing, techs, topics, picks, one_page_fit} — paths relative to ROOT.
@@ -681,10 +682,9 @@ def build_cv(company: str, title: str, text: str, url: str = "", one_page: bool 
     holder = type("Job", (), {"title": title, "company": company, "mismatch_lang": ""})()
     cv_match.CvProfile(settings.get().cv.model_dump()).analyze(holder, text)
     base = load_base()
-    out_dir = out_dir or OUT_DIR / date.today().isoformat()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{slug(company)}_{slug(title)}" + ("_1p" if one_page else "")
-    md_path = out_dir / f"{name}.md"
+    folder = vacancy_dir(out_dir or OUT_DIR / date.today().isoformat(), company, title)
+    folder.mkdir(parents=True, exist_ok=True)
+    md_path = folder / f"{cv_stem(base, title)}{'_1p' if one_page else ''}.md"
     limits = Limits(compact=one_page)
     pages = 0
     for _ in range(ONE_PAGE_ATTEMPTS if one_page else 1):
@@ -709,7 +709,7 @@ def build_cv(company: str, title: str, text: str, url: str = "", one_page: bool 
 def auto_build(jobs: list, day) -> int:
     """A CV for every new vacancy with Fit ≥ [cv] auto_fit_min (Backend and ML / AI categories).
 
-    Puts .md and .pdf into cv_out/auto/<date>/, the path goes to job.cv_file. At most [cv] auto_max per run
+    Puts .md and .pdf into cv_out/auto/<date>/<Company>_<Role>/, the path goes to job.cv_file. At most [cv] auto_max per run
     (the best-fitting first). -> how many were built.
     """
     import logging
@@ -734,7 +734,9 @@ def auto_build(jobs: list, day) -> int:
             break
         progress.step(f"{j.company} — {j.title}")
         text = getattr(j, "description", "") or getattr(j, "text", "")
-        md_path = out_dir / f"{slug(j.company)}_{slug(j.title)}.md"
+        folder = vacancy_dir(out_dir, j.company, j.title)
+        folder.mkdir(exist_ok=True)
+        md_path = folder / f"{cv_stem(base, j.title)}.md"
         try:
             md_path.write_text(build_markdown(base, j.company, j.title, text, j.url or getattr(j, "post_url", ""),
                                               j.cv_fit, j.cv_core_missing), encoding="utf-8")
@@ -748,9 +750,79 @@ def auto_build(jobs: list, day) -> int:
     return built
 
 
+def base_variant(path: str, label: str = "") -> str | None:
+    """Which base variant a file from [cv].files holds: "ai", "backend" or None (someone else's PDF, left alone)."""
+    text = f"{Path(path).stem} {label}"
+    if re.search(r"(?:^|[\W_])AI(?:$|[\W_])", text, re.I):
+        return "ai"
+    return "backend" if re.search(r"back[\s_-]?end", text, re.I) else None
+
+
+def build_base(variant: str, pdf: bool = True, style: str | None = None) -> tuple[Path, Path, Path | None]:
+    """The base CV without a vacancy (variant: backend / ai) in cv_out/<Name>_Backend[_AI]_CV.md, PDF next to it.
+
+    Returns:
+        (md, html, pdf or None when pdf=False).
+    """
+    base = load_base()
+    person = person_slug(base)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    md_path = OUT_DIR / f"{person}_Backend{'_AI' if variant == 'ai' else ''}_CV.md"
+    md_path.write_text(build_markdown(base, "", "", "", generic=variant), encoding="utf-8")
+    html_path, pdf_path = render(md_path, pdf=pdf, style=style)
+    return md_path, html_path, pdf_path
+
+
+def rebuild_base_cvs() -> list[dict]:
+    """Rebuild the base PDFs from the current base and put them in place of the files from [cv].files.
+
+    The loop "Profile -> rebuild -> CV vs market": the market is compared with these PDFs. A file whose variant
+    cannot be told from its name and label (base_variant) is left alone. Each variant is built once.
+
+    Returns:
+        [{label, variant, file, pdf, pages}]: file is the path from [cv].files, pdf is the copy in cv_out/ (from the root).
+    """
+    cv = settings.get().cv
+    built: dict[str, Path] = {}
+    result = []
+    for i, raw in enumerate(cv.files):
+        label = cv.names[i] if i < len(cv.names) else Path(raw).stem
+        variant = base_variant(raw, label)
+        if variant is None:
+            continue
+        if variant not in built:
+            built[variant] = build_base(variant)[2] or Path()
+        target = Path(raw) if Path(raw).is_absolute() else ROOT / raw
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(built[variant], target)
+        except PermissionError as e:
+            raise RuntimeError(f"{target.name} is open in another program: close it and rebuild") from e
+        result.append({"label": label, "variant": variant, "file": raw, "pdf": _rel(built[variant]),
+                       "pages": pdf_pages(target)})
+    return result
+
+
 _TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
                      ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
                       "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"]))
+
+
+def person_slug(base: dict) -> str:
+    """"JANE DOE" from cv/base.toml -> Jane_Doe: the start of a CV file name."""
+    return "_".join(w.capitalize() for w in base["name"].split()) or "CV"
+
+
+def vacancy_dir(day_dir: Path, company: str, title: str) -> Path:
+    """The vacancy folder inside a day: cv_out/<date>/<Company>_<Role>/. A person finds the CV by it, and so does
+    the "tailored CV" XP (gamification.tailored_stems)."""
+    return day_dir / f"{slug(company)}_{slug(title)}"
+
+
+def cv_stem(base: dict, title: str) -> str:
+    """CV file name without the extension: <Name>_<Role>_CV. The company is not in the name: the recruiter sees the
+    file, and a CV made for one company must not be sent to another by mistake with the first one's name on it."""
+    return f"{person_slug(base)}_{slug(title)}_CV"
 
 
 def slug(text: str) -> str:
