@@ -2,7 +2,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from . import config, cv_match, geo, outreach, settings, tiers
+from . import config, cv_match, geo, industry, outreach, settings, tiers
 from .keys import company_key
 from .reasons import BULK, LOCATION_TEXT, Mark
 
@@ -222,7 +222,7 @@ def _applications_block(stats):
         "## 📬 Applications",
         "",
         f"🟢 in stages {c.get('active', 0) + c.get('offer', 0)} · 🟡 waiting for an answer {c.get('waiting', 0)} · "
-        f"🟠 declined by you {c.get('declined', 0)} · 🔴 rejected {c.get('rejected', 0)} — "
+        f"⏸️ on hold {c.get('paused', 0)} · 🟠 declined by you {c.get('declined', 0)} · 🔴 rejected {c.get('rejected', 0)} — "
         "details in reports/applications.html",
         "",
     ]
@@ -380,14 +380,14 @@ def _review_section(jobs, tg_jobs):
     if not picked:
         return [*lines, "No vacancies have passed all checks yet.", ""]
     lines += [
-        "| # | Category | Score | Company | Vacancy | Location | Status | Date | Source | Link | Why it fits | Match with the CV |",
+        "| # | Industry | Score | Company | Vacancy | Location | Status | Date | Source | Link | Why it fits | Match with the CV |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for n, (j, link) in enumerate(picked, 1):
         company = f"{FLAGS[getattr(j, 'score', 0)]} {_cell(j.company)}".strip()
         posted = j.posted.date().isoformat() if j.posted else "—"
         lines.append(
-            f"| {n} | {tiers.NAMES[j.tier]} | **{j.relevance}** | {company} | {_cell(j.title, 80)} | "
+            f"| {n} | {industry.labels_text(j.industries)} | **{j.relevance}** | {company} | {_cell(j.title, 80)} | "
             f"{_cell(j.location or 'Remote', 50)} | "
             f"{_status(j)} | {posted} | {_source(j)} | [original]({link}) | {_cell(_why(j))} | "
             f"{_cell(cv_match.summary(j))} |"
