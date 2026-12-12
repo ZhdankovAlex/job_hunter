@@ -132,7 +132,6 @@ intro = "I'm a Backend Engineer with 5 years of Python and PostgreSQL."
 opening = "Your {title} role matches what I've been doing, so I'd like to apply."
 lead_short = "What I can bring:"
 lead_full = "Most relevant to your role:"
-missing = "I haven't worked with {missing} in production yet, and I'm happy to ramp up on it."
 closing = "I'd be glad to have a call and discuss the role in more detail."
 sign = "Best regards,"
 

@@ -85,7 +85,10 @@ template: who you are → what you bring (hard) → how you work (soft) → hone
 
 - **Short** (`short`) — a one-line intro, a bulleted "what I can bring", the stack overlap, a call to talk.
 - **Full** (`full`) — paragraphs: intro, achievements (as a list — CV bullets are written without "I"), stack and soft
-  skills, which key skills of the vacancy you have not used in production.
+  skills.
+
+The letter never lists your gaps: the vacancy's key skills missing from your experience are shown on the page
+only, never in the letter text.
 
 The template is the `[cover]` section of `cv/base.toml`; `{company}` and `{title}` are taken from the vacancy:
 
@@ -94,7 +97,6 @@ The template is the `[cover]` section of `cv/base.toml`; `{company}` and `{title
 greeting = "Hi {company} team,"
 intro = "I'm a Backend Engineer with 5 years of Python and PostgreSQL."
 opening = "Your {title} role matches what I've been doing, so I'd like to apply."
-missing = "I haven't worked with {missing} in production yet, and I'm happy to ramp up on it."
 closing = "I'd be glad to have a call and discuss the role in more detail."
 
 [[cover.soft]]
@@ -103,8 +105,7 @@ topics = ["architecture"]
 ```
 
 Without `[cover]` neutral wording is used. The template is edited on the "Template" tab of the page
-(`cv_base.save_cover`): the phrases `greeting`, `intro`, `opening`, `lead_short`, `lead_full`, `missing`, `closing`,
-`sign` and `[[cover.soft]]`. An unknown placeholder or a single brace is an error and the file is not touched; an
+(`cv_base.save_cover`): the phrases `greeting`, `intro`, `opening`, `lead_short`, `lead_full`, `closing`, `sign` and `[[cover.soft]]`. An unknown placeholder or a single brace is an error and the file is not touched; an
 empty phrase uses the default (`cover_letter.DEFAULT_COVER`).
 
 The letter is saved next to the CV: `cv_out/<date>/<Company>_<Role>/<Name>_<Role>_cover_<style>.txt`. Read and edit it before sending — the tool sends nothing.

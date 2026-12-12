@@ -2,12 +2,14 @@
 
 Like cvgen: achievements from [summary] and soft skills from [cover] are ranked against the vacancy text
 (technologies, topics, text similarity), and the letter follows a template:
-who you are as an engineer → how you can help (hard) → how you work (soft) → honestly, what you lack → "let's talk".
+who you are as an engineer → how you can help (hard) → how you work (soft) → "let's talk".
+The letter never lists your gaps: the vacancy's skills missing from your experience are shown to you only (the
+missing field of the result), never in the text.
 
 Styles:
 - short — bulleted: a one-line intro, a "what I bring" list, a call to talk;
 - full — in paragraphs: intro, achievements (as a list — CV bullets are written without "I"), stack and soft skills
-  as a paragraph, what your experience lacks.
+  as a paragraph.
 """
 from __future__ import annotations
 
@@ -25,7 +27,6 @@ DEFAULT_COVER = {
     "lead_short": "What I can bring:",
     "lead_full": "Most relevant to your role:",
     "soft": [],
-    "missing": "I haven't worked with {missing} in production yet and would be happy to ramp up on it.",
     "closing": "I'd be glad to have a call and discuss the role in more detail.",
     "sign": "Best regards,",
 }
@@ -60,7 +61,6 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
     soft_items = [s if isinstance(s, dict) else {"text": s} for s in cover["soft"]]
     soft = [s for s in _ranked([s for s in soft_items if cvgen._allowed(s, vac)], vac)][:2 if style == "short" else 3]
     have = list(holder.cv_core_have)
-    missing = list(holder.cv_core_missing)[:2]
 
     lines = [cover["greeting"].format(**fmt), ""]
     # a custom letter intro is a template too ({company}, {title}); the first Summary sentence is used as is
@@ -79,11 +79,6 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
         paragraph = " ".join(p for p in [stack, *(s["text"] for s in soft)] if p)
         if paragraph:
             lines += [paragraph, ""]
-        if missing:
-            text_missing = cover["missing"].format(missing=" and ".join(missing), **fmt)
-            if len(missing) > 1:
-                text_missing = text_missing.replace(" on it", " on them").replace(" with it", " with them")
-            lines += [text_missing, ""]
         if lines[-1] == "":
             lines.pop()
     lines += ["", cover["closing"].format(**fmt), "", cover["sign"].format(**fmt), _name(base)]

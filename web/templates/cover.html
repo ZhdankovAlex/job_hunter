@@ -55,15 +55,13 @@
 <form class="form" id="tpl-form">
   <div class="card form">
     <p class="muted small">The letter's phrases, top to bottom, as in the text. <code>{company}</code> and <code>{title}</code>
-      are filled in from the vacancy, <code>{missing}</code> is the vacancy's skills that are not in your experience. An empty field uses the
-      default phrase (shown in grey in the field).</p>
+      are filled in from the vacancy. An empty field uses the default phrase (shown in grey in the field).</p>
     {% set hints = {
       "greeting": "in both letters",
       "intro": "the first phrase; empty means the first Summary phrase from Profile",
       "opening": "right after “Who I am”",
       "lead_short": "above the achievements and “how I work”",
       "lead_full": "above the achievements",
-      "missing": "only if the vacancy has skills that are not in your experience",
       "closing": "in both letters",
       "sign": "before the name from Profile",
     } %}

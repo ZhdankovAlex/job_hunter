@@ -479,14 +479,13 @@ def save_skills(groups: list[dict]) -> dict[str, Any]:
 
 # --- cover letter template ([cover], [[cover.soft]]) -------------------------------------------------------------
 
-COVER_KEYS = ("greeting", "intro", "opening", "lead_short", "lead_full", "missing", "closing", "sign")
+COVER_KEYS = ("greeting", "intro", "opening", "lead_short", "lead_full", "closing", "sign")
 SOFT_KEYS = ("text", "topics", "requires")
 # which substitutions each phrase understands (cover_letter.build); any other braces are a build error
 COVER_FIELDS = {"company", "title"}
-COVER_FIELDS_MISSING = COVER_FIELDS | {"missing"}
 COVER_LABELS = {"greeting": "Greeting", "intro": "Who I am", "opening": "Why I write",
                 "lead_short": "List heading — short letter", "lead_full": "List heading — full letter",
-                "missing": "What my experience lacks — full letter", "closing": "Call to talk", "sign": "Signature"}  # as on the page
+                "closing": "Call to talk", "sign": "Signature"}  # as on the page
 
 
 def _soft_out(s: Any) -> dict[str, Any]:
@@ -515,7 +514,7 @@ def check_template(key: str, text: str) -> None:
     """
     import string
 
-    allowed = COVER_FIELDS_MISSING if key == "missing" else COVER_FIELDS
+    allowed = COVER_FIELDS
     label = f"\"{COVER_LABELS.get(key, key)}\""
     try:
         names = [name for _, name, _, _ in string.Formatter().parse(text) if name is not None]
