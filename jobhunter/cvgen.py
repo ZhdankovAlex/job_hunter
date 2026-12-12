@@ -60,6 +60,19 @@ TOPICS = {
                 r"|сбор данных с сайт",
 }
 _TOPIC_RX = {name: re.compile(rx, re.I) for name, rx in TOPICS.items()}
+# Topics that sell a backend candidate in the vacancy's industry (industry.classify): they are added to the
+# vacancy's own topics even when the text does not name them, so the summary and bullets lean towards the industry.
+# A base bullet can also say industries = ["fintech"] directly — then it ranks higher in vacancies of that industry.
+INDUSTRY_TOPICS: dict[str, set[str]] = {
+    "fintech": {"security", "sql", "migrations", "reliability"},
+    "trading": {"realtime", "performance", "reliability", "highload"},
+    "crypto": {"security", "reliability", "realtime"},
+    "igaming": {"realtime", "highload", "reliability", "performance"},
+    "ecommerce": {"highload", "performance", "integrations"},
+    "healthtech": {"security", "reliability", "integrations"},
+    "security": {"security", "reliability"},
+}
+INDUSTRY_WEIGHT = 2  # bonus for a bullet whose industries match the vacancy's industry
 # always in the technology line under a workplace
 # technologies always shown in the stack line of a workplace — cv/base.toml core_tech
 DEFAULT_CORE_TECH = ["Python"]
@@ -134,11 +147,16 @@ class _Similarity:
 class Vacancy:
     """What matters in the vacancy: technologies, topics, whether it is an AI role, text similarity of base bullets."""
 
-    def __init__(self, title: str, text: str, base: dict | None = None):
+    def __init__(self, title: str, text: str, base: dict | None = None, company: str = ""):
+        from . import industry
+
         full = f"{title}\n{text}"
         self.title, self.text = title, text
         self.techs = _techs(full)
         self.topics = {name for name, rx in _TOPIC_RX.items() if rx.search(full)}
+        self.industries: set[str] = set(industry.classify(company, title, text)) - {"other"} \
+            if company or title or text else set()
+        self.topics |= {t for ind in self.industries for t in INDUSTRY_TOPICS.get(ind, ())}
         self.is_ai = bool(cv_match._AI_TITLE_RX.search(title) or len(cv_match._AI_TEXT_RX.findall(text)) >= 3)
         items = [] if base is None else [
             *(a["text"] for a in base["summary"]["achievements"]),
@@ -146,19 +164,30 @@ class Vacancy:
         ]
         self.similarity = _Similarity(items, full) if items and text.strip() else None
 
-    def score(self, text: str, topics=()) -> float:
-        """How well a base bullet fits the vacancy: a technology — 2 points, a topic — 1, text similarity — up to 4."""
+    def score(self, text: str, topics=(), industries=()) -> float:
+        """How well a base bullet fits the vacancy: a technology — 2 points, a topic — 1, text similarity — up to 4,
+        the bullet's industry matches the vacancy's — INDUSTRY_WEIGHT."""
         sim = SIMILARITY_WEIGHT * self.similarity(text) if self.similarity else 0.0
-        return 2 * len(_techs(text) & self.techs) + len(set(topics) & self.topics) + sim
+        ind = INDUSTRY_WEIGHT if set(industries) & self.industries else 0
+        return 2 * len(_techs(text) & self.techs) + len(set(topics) & self.topics) + sim + ind
 
-    def explain(self, text: str, topics=()) -> dict:
+    def item_score(self, item: dict) -> float:
+        """score() for a base bullet (text, topics, industries)."""
+        return self.score(item["text"], item.get("topics", []), item.get("industries", []))
+
+    def explain(self, text: str, topics=(), industries=()) -> dict:
         """What the bullet score is made of — for the "why picked" hint in the web UI."""
         return {
             "techs": sorted(_techs(text) & self.techs),
             "topics": sorted(set(topics) & self.topics),
+            "industries": sorted(set(industries) & self.industries),
             "similarity": round(self.similarity(text), 3) if self.similarity else 0.0,
-            "score": round(self.score(text, topics), 2),
+            "score": round(self.score(text, topics, industries), 2),
         }
+
+    def explain_item(self, item: dict) -> dict:
+        """explain() for a base bullet (text, topics, industries)."""
+        return self.explain(item["text"], item.get("topics", []), item.get("industries", []))
 
 
 def _allowed(item: dict, vac: Vacancy) -> bool:
@@ -173,8 +202,8 @@ def _pick(items: list[dict], vac: Vacancy, low: int, high: int) -> list[dict]:
     items = [i for i in items if _allowed(i, vac)]
     pinned = [i for i in items if i.get("pin")]
     rest = [i for i in items if not i.get("pin")]
-    ranked = sorted(rest, key=lambda i: -vac.score(i["text"], i.get("topics", [])))
-    scored = [i for i in ranked if vac.score(i["text"], i.get("topics", [])) > 0]
+    ranked = sorted(rest, key=lambda i: -vac.item_score(i))
+    scored = [i for i in ranked if vac.item_score(i) > 0]
     chosen = pinned + scored
     for i in rest:  # fill up to the minimum in base order
         if len(chosen) >= low:
@@ -327,7 +356,7 @@ def build_markdown(base: dict, company: str, title: str, text: str, url: str = "
         picks: if a list is passed, it collects which bullets were picked and why (score, matches).
     """
     limits = limits or Limits()
-    vac = _generic_vacancy(generic) if generic else Vacancy(title, text, base)
+    vac = _generic_vacancy(generic) if generic else Vacancy(title, text, base, company)
     header = (_generic_header(generic) if generic
               else _vacancy_header(vac, company, title, url, fit, missing))
     md = [
@@ -373,7 +402,7 @@ def _explain(section: str, items: list[dict], vac: Vacancy, picks: list | None) 
     """Adds to picks (if passed) which items of the section were picked and why."""
     if picks is not None:
         picks += [{"section": section, "text": i["text"], "pin": bool(i.get("pin")),
-                   **vac.explain(i["text"], i.get("topics", []))} for i in items]
+                   **vac.explain_item(i)} for i in items]
 
 
 def _summary(cfg: dict, vac: Vacancy, generic: str | None, limits: Limits, picks: list | None) -> list[str]:

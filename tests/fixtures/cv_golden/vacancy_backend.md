@@ -1,7 +1,7 @@
 <!-- vacancy: Acme — Senior Backend Engineer — https://example.com/jobs/1
      Fit: 82%
      missing key skills: Go, Kafka
-     vacancy technologies: AWS, Docker, Event-driven architecture, FastAPI, Kafka, Kubernetes, Microservices, PostgreSQL, Python, Redis; topics: architecture, devops, distributed, highload, messaging, performance, sql
+     vacancy technologies: AWS, Docker, Event-driven architecture, FastAPI, Kafka, Kubernetes, Microservices, PostgreSQL, Python, Redis; topics: architecture, devops, distributed, highload, messaging, migrations, performance, reliability, security, sql
      Check the text, edit if needed and build the PDF: python cvgen.py --render <this file> -->
 
 # JANE DOE

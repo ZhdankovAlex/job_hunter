@@ -2,7 +2,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from . import config, cv_match, geo, industry, outreach, settings, tiers
+from . import config, cv_match, geo, industry, outreach, relevance, settings, tiers
 from .keys import company_key
 from .reasons import BULK, LOCATION_TEXT, Mark
 
@@ -322,7 +322,7 @@ def _top_section(jobs, tg_jobs):
         posted = j.posted.date().isoformat() if j.posted else "—"
         marks = "; ".join(m for m in marks.split("; ") if m and not m.startswith("❓"))
         lines.append(
-            f"| {n} | **{j.relevance}** | {company} | {_cell(j.title, 80)} | {_cell(j.location or 'Remote', 50)} | "
+            f"| {n} | {_score_cell(j)} | {company} | {_cell(j.title, 80)} | {_cell(j.location or 'Remote', 50)} | "
             f"{status} | {posted} | {_source(j)} | [original]({link}) | {_cell(_missing(j))} | {_cell(marks)} |"
         )
     lines.append("")
@@ -331,6 +331,12 @@ def _top_section(jobs, tg_jobs):
 
 TOP_REVIEW_LIMIT = 15
 TOP_BLOCKING_PENALTIES = {"level", "language", "experience_7", "experience_8"}
+
+
+def _score_cell(job):
+    """The score and briefly what it is made of (relevance.parts_short) — for the top tables."""
+    short = relevance.parts_short(getattr(job, "score_parts", []))
+    return f"**{job.relevance}**" + (f" <sub>{_cell(short)}</sub>" if short else "")
 
 
 def _why(job):
@@ -387,7 +393,7 @@ def _review_section(jobs, tg_jobs):
         company = f"{FLAGS[getattr(j, 'score', 0)]} {_cell(j.company)}".strip()
         posted = j.posted.date().isoformat() if j.posted else "—"
         lines.append(
-            f"| {n} | {industry.labels_text(j.industries)} | **{j.relevance}** | {company} | {_cell(j.title, 80)} | "
+            f"| {n} | {industry.labels_text(j.industries)} | {_score_cell(j)} | {company} | {_cell(j.title, 80)} | "
             f"{_cell(j.location or 'Remote', 50)} | "
             f"{_status(j)} | {posted} | {_source(j)} | [original]({link}) | {_cell(_why(j))} | "
             f"{_cell(cv_match.summary(j))} |"

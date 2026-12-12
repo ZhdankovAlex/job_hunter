@@ -35,6 +35,7 @@ class Job:
     employment: str = ""  # employment type as the source gave it (Full-time, Contract, …)
     relevance: int = 0  # score by profile.toml
     matched_skills: list[str] = field(default_factory=list)
+    score_parts: list[Any] = field(default_factory=list)  # score terms: relevance.ScorePart (Profile.explain)
     # relocation / remote tied to a country (geo.py)
     reloc_country: str = ""
     reloc_type: str = ""

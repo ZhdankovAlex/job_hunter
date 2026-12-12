@@ -165,6 +165,7 @@ class Settings(_Section):
     country_bound_remote: bool = True
     max_age_days: int = 30
     priority_companies: Words = []
+    priority_industries: Words = []
     top_limit: int = 100
     top_per_company: int = 3
     must_report_companies: Words = []

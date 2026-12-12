@@ -127,6 +127,7 @@ class TgJob:
     levels_note: str = ""  # median for the vacancy country from levels.fyi (levels.py)
     levels_url: str = ""
     matched_skills: list[str] = field(default_factory=list)
+    score_parts: list[Any] = field(default_factory=list)  # score terms: relevance.ScorePart (Profile.explain)
     history_marks: list[str] = field(default_factory=list)
     app_status: str = ""
 

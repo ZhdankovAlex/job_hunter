@@ -19,6 +19,8 @@ from pathlib import Path
 from . import cv_match, cvgen, settings
 
 STYLES = ("short", "full")
+AI_TECH = {"LLM", "AI coding agents"}  # cv_match technologies that retell an AI bullet
+AI_TOPICS = {"ai_tools", "llm"}
 
 # if base.toml has no [cover] — neutral wording (no facts that are not in the base)
 DEFAULT_COVER = {
@@ -37,7 +39,7 @@ def _name(base: dict) -> str:
 
 
 def _ranked(items: list[dict], vac: cvgen.Vacancy) -> list[dict]:
-    return sorted(items, key=lambda i: -vac.score(i["text"], i.get("topics", [])))
+    return sorted(items, key=lambda i: -vac.item_score(i))
 
 
 def build(company: str, title: str, text: str, style: str = "short") -> dict:
@@ -51,16 +53,21 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
         raise ValueError(f"style: {style!r}, expected one of {STYLES}")
     base = cvgen.load_base()
     cover = {**DEFAULT_COVER, **base.get("cover", {})}
-    vac = cvgen.Vacancy(title, text, base)
+    vac = cvgen.Vacancy(title, text, base, company)
     holder = type("Job", (), {"title": title, "company": company, "mismatch_lang": ""})()
     cv_match.CvProfile(settings.get().cv.model_dump()).analyze(holder, text)
     fmt = {"company": company, "title": title}
 
-    achievements = cvgen._pick([a for a in base["summary"]["achievements"] if cvgen._for_variant(a, None)],
-                               vac, 3, 3 if style == "short" else 4)
     soft_items = [s if isinstance(s, dict) else {"text": s} for s in cover["soft"]]
     soft = [s for s in _ranked([s for s in soft_items if cvgen._allowed(s, vac)], vac)][:2 if style == "short" else 3]
-    have = list(holder.cv_core_have)
+    # an achievement whose topics are all covered by a soft item is a repeat ("Uses AI agents…" + "I use AI tools…")
+    soft_topics = [set(s.get("topics", [])) for s in soft]
+    candidates = [a for a in base["summary"]["achievements"] if cvgen._for_variant(a, None)
+                  and not any(a.get("topics") and set(a["topics"]) <= t for t in soft_topics)]
+    achievements = cvgen._pick(candidates, vac, 3, 3 if style == "short" else 4)
+    covered = {t for i in [*achievements, *soft] for t in i.get("topics", [])}
+    # LLM / AI agents in the stack line say the same thing a third time if there is already an AI item
+    have = [h for h in holder.cv_core_have if not (h in AI_TECH and covered & AI_TOPICS)]
 
     lines = [cover["greeting"].format(**fmt), ""]
     # a custom letter intro is a template too ({company}, {title}); the first Summary sentence is used as is
@@ -83,12 +90,12 @@ def build(company: str, title: str, text: str, style: str = "short") -> dict:
             lines.pop()
     lines += ["", cover["closing"].format(**fmt), "", cover["sign"].format(**fmt), _name(base)]
 
-    picks = [{"section": "Achievement", "text": a["text"], **vac.explain(a["text"], a.get("topics", []))}
+    picks = [{"section": "Achievement", "text": a["text"], **vac.explain_item(a)}
              for a in achievements]
-    picks += [{"section": "Soft skills", "text": s["text"], **vac.explain(s["text"], s.get("topics", []))}
+    picks += [{"section": "Soft skills", "text": s["text"], **vac.explain_item(s)}
               for s in soft]
     return {"company": company, "title": title, "style": style, "text": "\n".join(lines),
-            "fit": holder.cv_fit, "have": have, "missing": list(holder.cv_core_missing), "picks": picks}
+            "fit": holder.cv_fit, "have": list(holder.cv_core_have), "missing": list(holder.cv_core_missing), "picks": picks}
 
 
 def save(result: dict, out_dir: Path | None = None) -> Path:

@@ -58,11 +58,23 @@ def age_bucket(job) -> int:
     return next((i for i, limit in enumerate(AGE_BUCKETS) if days <= limit), len(AGE_BUCKETS))
 
 
+def priority_industries() -> set[str]:
+    """Target industries from settings.toml (priority_industries), for example {"fintech"}."""
+    from . import settings
+
+    return set(settings.get().priority_industries)
+
+
+def is_priority_industry(job) -> bool:
+    """A vacancy from a target industry: ranks above the others within its category in the report."""
+    return bool(priority_industries() & set(getattr(job, "industries", None) or []))
+
+
 def sort_key(job) -> tuple:
-    """Category, then a clearly low salary range (down), then freshness group, then score, then the exact date."""
+    """Category, a clearly low salary range (down), a target industry (up), freshness group, score, the exact date."""
     from . import salary
 
     return (
-        getattr(job, "tier", OTHER), salary.below_min(job), age_bucket(job), -job.relevance,
+        getattr(job, "tier", OTHER), salary.below_min(job), not is_priority_industry(job), age_bucket(job), -job.relevance,
         -(job.posted.timestamp() if job.posted else 0),
     )
