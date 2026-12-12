@@ -4,6 +4,19 @@ Built from the git history automatically after a push to main (`python -m jobhun
 
 ## 2026-12-12
 
+### Score breakdown, industry accent in CVs, target industries, letters without repeats (#53)
+
+Pieces the previous sync missed:
+
+- Score breakdown: relevance.Profile.explain returns the score terms (ScorePart: skill / location / [scoring] key and points); the score is their sum. Profile.score is split into _skill_parts, _title_parts, _text_parts, _job_parts, _cv_parts, _freehire_parts; base_score becomes base_explain. The terms stay in the vacancy (score_parts): the HTML report shows them as a tooltip on the raw score of rejected vacancies, the Markdown tops show a short breakdown next to the score
+- CV industry accent: cvgen.Vacancy takes the company and detects the vacancy's industry; its topics (INDUSTRY_TOPICS) are added to the vacancy's, a base bullet can name industries for a bonus (item_score / explain_item); used by CVs, cover letters and interview prep. Golden files rebuilt
+- Target industries: priority_industries in settings.toml (empty by default) ranks vacancies of those industries first within their category and highlights the industry tag in the HTML report
+- Cover letter: an achievement whose topics a picked soft skill already covers is skipped; the stack overlap drops LLM / AI coding agents when an AI item is in the letter
+- Tests: score parts, report breakdown, industry accent, thesis and Publications in the CV, letters without repeats, more industry cases (trading vs banks, brands, companies.txt format, share by vacancies)
+- Docs: scoring.md (what the score is made of, target industries), cv.md, web-ui.md, testing.md, configuration.md
+
+<sub>055c8b7</sub>
+
 ### Cover letter: never lists the candidate's gaps (#52)
 
 - The full letter used to add "I haven't worked with X in production yet": it hands the reader a reason to reject before any conversation. The phrase is gone from the generator, the template editor, the API model and the example base; the missing skills are still shown on the page, only to you
