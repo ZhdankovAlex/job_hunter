@@ -4,6 +4,13 @@ Built from the git history automatically after a push to main (`python -m jobhun
 
 ## 2026-12-12
 
+### Build(deps): bump the python group and recompile the lock (#50)
+
+Takes the versions from #48 and recompiles requirements-lock.txt, which Dependabot left unchanged.
+
+
+<sub>90be8bc</sub>
+
 ### Version 2: new web UI, applications, calendar, progress and more sources (#49)
 
 Server side of the redesigned web UI (templates, CSS and JS follow in the next step):
