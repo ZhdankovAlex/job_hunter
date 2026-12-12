@@ -4,6 +4,14 @@ Built from the git history automatically after a push to main (`python -m jobhun
 
 ## 2026-12-12
 
+### Cover letter: never lists the candidate's gaps (#52)
+
+- The full letter used to add "I haven't worked with X in production yet": it hands the reader a reason to reject before any conversation. The phrase is gone from the generator, the template editor, the API model and the example base; the missing skills are still shown on the page, only to you
+- New tests/test_cover_letter.py: both styles stay free of gaps even with an old [cover].missing in the base
+- Docs: cv.md (letter styles, template phrases), testing.md (new test file)
+
+<sub>0471cff</sub>
+
 ### Docs: step-by-step Google Calendar connection (#51)
 
 - docs/applications.md: "Connecting Gmail and Google Calendar" now has a step for the "Connect calendar" button, where the token goes, common errors (409 without gmail_client.json, Calendar API not enabled, "app not verified") and how to disconnect. Before, the calendar got one line in step 2
