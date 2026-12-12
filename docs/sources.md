@@ -24,13 +24,13 @@ Teamtailor, Recruitee, BambooHR, Breezy and Rippling. The companies come from `c
 
 The board slug is guessed from the company name (`GitLab` → `gitlab`, `Grafana Labs` → `grafanalabs`,
 `grafana-labs`, `grafana`) on Greenhouse, Lever, Ashby and Workable; the first board with vacancies wins.
-Results are cached in `ats_mapping.json`; companies that were not found are re-checked every 30 days.
+Results are cached in `ats_mapping.json`; companies that were not found are re-checked after 30–43 days (each has its own term).
 `--rediscover` searches again for all companies. A company name with Cyrillic look-alike letters ("Acme.аi" with a
 Cyrillic "а") is normalised before the slug is guessed.
 
 **A board is gone** (404, 401/403/410, or an HTML page instead of data): the script searches for a new board at once.
 Found — the run feed gets "board moved old → new" and the mapping is updated; not found — one warning "no board"
-and the next check in 30 days, so the same warning does not repeat every run. `ats_mapping.json` is saved by merging:
+and the next check in 30–43 days, so the same warning does not repeat every run. `ats_mapping.json` is saved by merging:
 only entries changed by this run are written, edits made while the run was going are kept.
 
 ### Fixing `ats_mapping.json`

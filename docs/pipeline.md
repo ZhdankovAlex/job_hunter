@@ -27,10 +27,11 @@ has no Google libraries, and `applications.py` fails on `import google.auth`.
 
 | File | What is inside |
 |---|---|
-| `reports/latest.html` | The main report: vacancies with filters, sorting, Fit %, CV and outreach buttons. Always the last run |
+| `reports/latest.html` | The main report: a narrow table (Fit, role, company, format, date) with filters and sorting, and a preview of the selected vacancy (apply, recruiter search, "why this Fit", details). It works when opened from disk. Always the last run |
 | `reports/jobs_YYYY-MM-DD.html` / `.md` | The same report by date; Markdown is the full text version with all sections |
 | `reports/applications.html` | Applications: status per company, mail history, who to follow up with |
-| `cv_out/YYYY-MM-DD/` | CVs (MD + PDF) for vacancies — from the "📄 CV" button or the CV page |
+| `reports/progress.html` | "Progress": rank, streak, badges, "Search analytics" — built together with the applications |
+| `cv_out/YYYY-MM-DD/<Company>_<Role>/` | CVs (MD + PDF) and cover letters for vacancies — from the CV, Cover letter and Package pages |
 | `errors.log` | Warnings and errors of the current (last) run |
 | `errors.prev.log` | The same for the run before it |
 | `state/progress.json` | What the run is doing right now (see below) |
@@ -60,14 +61,15 @@ Both scripts split the work into stages and keep `state/progress.json` (`jobhunt
 | 3 | ATS boards, aggregators, career pages | Greenhouse / Lever / Ashby / Workable / …, Arbeitnow, Remote OK, Himalayas, sites without an ATS — in parallel | sources |
 | 4 | Filters and freshness | Role, location, language, vacancy age | vacancies |
 | 5 | freehire.me: full texts and checks | Duplicates of found vacancies, missing texts, full-text checks | — |
-| 6 | Applications | `applications_manual.toml` and statuses from the mail cache | — |
+| 6 | Applications | `applications_manual.toml` and statuses from the mail cache ("applied" marks) | — |
 | 7 | Telegram channels | Web preview t.me/s/… (if enabled) | channels |
 | 8 | Telegram vacancy checks | The same full-text checks on the post; a post without the full text gets it from the company's ATS board (same title) and is checked again | vacancies |
 | 9 | CV matching, scores, salaries | Fit %, categories, relevance, salary ranges | — |
 | 10 | CVs for vacancies | PDFs for new vacancies with a high Fit (off by default) | CVs |
-| 11 | Reports | MD, HTML, `latest.html`, `jobs_latest.json` | — |
+| 11 | Reports | MD, HTML, `latest.html`, `jobs_latest.json` and the copy `state/jobs/<date>.json` — vacancies with text, Fit, industries, remote flag and salary | — |
 
-**`applications.py`:** Gmail: new letters (counter — letters) → applications → applications page.
+**`applications.py`:** Gmail: new letters (counter — letters) → applications from `applications_manual.toml` →
+the applications page (`reports/applications.html` and `reports/progress.html`). The mail stage can be skipped.
 
 ## Progress line in the terminal
 
@@ -109,7 +111,9 @@ So a run gets faster not by loading other people's sites harder, but by doing no
   until the end of the run; a successful response resets the counter. Twenty vacancies of one dead site do not
   wait for the timeout twenty times.
 - *Do not look for what is not there.* If a company board is not found on any ATS, this is written to
-  `ats_mapping.json`, and the next search happens only after 30 days (`RECHECK_NOT_FOUND_DAYS`), not on every run.
+  `ats_mapping.json`, and the next search happens only after 30–43 days, not on every run: to
+  `RECHECK_NOT_FOUND_DAYS` 0–13 days are added by a hash of the name (`RECHECK_SPREAD_DAYS`, `ats.recheck_days`), so
+  companies checked on one day do not all come due on one day.
 - *Caches between runs.* Mail: only new letters are downloaded, the rest come from `state/mail_cache.json`.
   levels.fyi — once in 7 days per country (`levels.CACHE_DAYS`). The CV PDF text is parsed once and kept in
   `state/cv_text.json` by path and modification time.
@@ -136,8 +140,8 @@ A rule for the future: a regex that walks a long text is checked on 50–100 KB 
 
 **After a run**
 
-The web UI recomputes "CV vs market", "Companies" and "Skills" in the background right away (`warm_caches`), so
-after a run they open instantly ([web-ui.md](web-ui.md#how-pages-are-built)).
+The web UI recomputes "Today", "CV vs market", "Companies", the scoring skills and form hints in the background
+right away (`warm_caches`), so after a run they open instantly ([web-ui.md](web-ui.md#how-pages-are-built)).
 
 ## How it works
 

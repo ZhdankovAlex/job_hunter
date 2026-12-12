@@ -12,8 +12,9 @@ A self-hosted job search assistant with a local web UI. Every day it collects va
 ATS boards (Greenhouse, Lever, Ashby, Workable, …), job aggregators, big-tech career sites,
 [freehire.me](https://freehire.me) and, optionally, Telegram channels; drops the ones that do not fit;
 ranks the rest against your CV and builds a report. A separate script reads your mailbox (read-only)
-and tracks the status of every application. The web UI shows a live pipeline run, the reports,
-your applications, builds a CV tailored to a vacancy and prepares you for the interview.
+and tracks the status of every application. The web UI starts the day with a summary, shows a live run, the
+reports, your applications and calendar, builds a CV and a cover letter for a vacancy, prepares you for the
+interview and lets you edit the CV base and search settings in the browser.
 
 The default profile is a **Python backend engineer** looking for remote work (worldwide / Europe),
 work in their home country, or relocation paid by the employer. Everything — skills, weights,
@@ -28,11 +29,22 @@ countries, sources — is configured in plain TOML files.
 - **Ranks** by relevance to your profile (`profile.toml`), freshness and a Fit % against your CV.
 - **Estimates salary**: the range stated in the vacancy, an estimate from the collected ranges, and the
   country median from [levels.fyi](https://www.levels.fyi).
-- **Tracks applications** from Gmail (read-only) plus manual events (Telegram, LinkedIn, calls).
+- **Tracks applications** from Gmail (read-only) plus manual events (Telegram, LinkedIn, calls): a table or a
+  kanban by status, a company card with the history, and when you can apply again.
+- **Shows a calendar** — a read-only copy of Google Calendar with the calls about your applications; an event is
+  created only when you press the button.
+- **Starts the day with a summary** ("Today"): the next step, strong vacancies without an application, upcoming
+  calls and who has been silent for more than a week.
+- **Tracks progress**: a weekly goal, a streak, XP and badges for your own actions, and "Search analytics" —
+  rejection speed, Fit against outcome, the funnel and interviews.
 - **Builds a CV** for any vacancy from your own facts (`cv/base.toml`) — selects and orders, never invents.
 - **Writes a cover letter** for a vacancy from the same facts: short and bulleted, or full in paragraphs.
-- **Prepares for interviews**: requirements matched to your experience, gaps, stories for behavioural
+- **Prepares a package of applications**: the report's high-Fit vacancies with a CV and a letter for each in one
+  click; "Sent" records the application.
+- **Prepares for interviews**: requirements matched to your experience, gaps, a bank of stories for behavioural
   questions, an HR call checklist.
+- **Shows the market by industry**: who is hiring in fintech, devtools, e-commerce…, how many vacancies, where you
+  have already applied.
 
 ## Ethics and limits
 
@@ -46,7 +58,11 @@ countries, sources — is configured in plain TOML files.
 
 ## Screenshots
 
-Screenshots are taken on demo data: vacancies are public, applications and the CV are fictional.
+Screenshots are taken on demo data: vacancies are public, applications and the CV are fictional. Some were made
+for the previous version of the UI and will be retaken.
+
+<!-- TODO (screenshots step): retake all on the new UI and add the missing ones: docs/img/today.png,
+     docs/img/calendar.png, docs/img/batch.png; skills.png becomes the "Search" page. -->
 
 | | |
 |---|---|
@@ -59,7 +75,7 @@ Screenshots are taken on demo data: vacancies are public, applications and the C
 | ![Interview prep](docs/img/prep.png) | ![CV vs market](docs/img/market.png) |
 | Interview preparation | CV vs market |
 | ![Skills](docs/img/skills.png) | ![Sources](docs/img/sources.png) |
-| Profile skills and their weights | Sources of the last run |
+| Search settings: skills and their weights | Sources of the last run |
 | ![Cover letter](docs/img/cover.png) | ![Companies](docs/img/companies.png) |
 | A cover letter for a vacancy and why each point was picked | Companies by industry: who is hiring, the market per industry |
 
@@ -95,7 +111,7 @@ copy profile.example.toml profile.toml
 copy cv\base.example.toml cv\base.toml
 ```
 
-Start the web UI (`http://127.0.0.1:8765/`) and press "run" on the Pipeline page (a running run can be
+Start the web UI (`http://127.0.0.1:8765/`, it opens on "Today") and press "Start run" (a running run can be
 skipped stage by stage or stopped entirely with "⏹ Stop run"):
 
 ```bash
@@ -119,7 +135,8 @@ A quick first run on a few companies, without the slower sources:
 ```
 
 The main report is `reports/latest.html`. Mail needs `gmail_client.json` — a Google OAuth client of type
-"Desktop app" (see [docs/applications.md](docs/applications.md)); everything else works without it.
+"Desktop app" (see [docs/applications.md](docs/applications.md)); everything else works without it. The same client
+connects Google Calendar (scope `calendar.events`, enable the Calendar API) with a button on "Applications".
 Daily runs via Task Scheduler / cron or Docker: [docs/pipeline.md](docs/pipeline.md),
 [docs/docker.md](docs/docker.md).
 
@@ -138,13 +155,13 @@ Daily runs via Task Scheduler / cron or Docker: [docs/pipeline.md](docs/pipeline
 | File | About |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | How the project works: the big picture, design decisions and trade-offs, known debt |
-| [docs/web-ui.md](docs/web-ui.md) | Web UI pages and how they are built (templates, cache), starting and skipping stages, API |
+| [docs/web-ui.md](docs/web-ui.md) | Web UI pages (Today · Vacancies · Applications · Documents · Settings), Ctrl+K, the mini window, skipping and stopping a run, the design system, API |
 | [docs/pipeline.md](docs/pipeline.md) | Run stages, progress, what makes a run fast, `main.py` flags, daily runs |
 | [docs/sources.md](docs/sources.md) | ATS boards, freehire, aggregators, career pages, Telegram, fixing `ats_mapping.json` |
 | [docs/filters.md](docs/filters.md) | Filters, full-text checks, home country and relocation, languages, staffing |
 | [docs/scoring.md](docs/scoring.md) | Report layout, categories, score and skills, Fit %, salaries and levels.fyi |
 | [docs/cv.md](docs/cv.md) | CV generator for a vacancy, one-page version, cover letters |
-| [docs/applications.md](docs/applications.md) | Application statuses from mail and manual events, the funnel |
+| [docs/applications.md](docs/applications.md) | Application statuses from mail and manual events, Google Calendar, "Progress" and "Search analytics" |
 | [docs/outreach.md](docs/outreach.md) | Contacts at the company and message drafts |
 | [docs/interview-prep.md](docs/interview-prep.md) | Interview preparation for a vacancy |
 | [docs/market-check.md](docs/market-check.md) | CV vs market: a local ATS checker |

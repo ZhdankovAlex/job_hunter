@@ -40,7 +40,8 @@ per pattern (several times faster on long descriptions).
 
 Industries are computed during a run and saved to the report archive `state/jobs/<date>.json` (`industries`,
 plus `remote` and `salary` for the market table). Archives from before that are classified when the page is built.
-In the HTML report the industry is shown as a tag next to the company.
+In the HTML report the industry is a tag in the vacancy preview, and the filter field searches it; in Markdown it
+is the "Industry" column.
 
 ## `companies.txt`: industries and brands
 
@@ -75,6 +76,7 @@ The list of companies:
   a link to the board from `ats_mapping.json`; where the industry comes from — the list or the vacancies;
 - filters in the address: `?industry=<code>` and `&empty=0` ("with vacancies only") — a filtered page can be
   saved as a link;
+- "edit" in a row opens the company in "Search" → "Companies" (`/search?edit=<company>#companies`);
 - on top — companies with vacancies and no application, then those you applied to, at the bottom — companies from
   `[industry_companies]` and the marked ones in `companies.txt` without vacancies: search them by hand.
   The built-in examples are not listed there.

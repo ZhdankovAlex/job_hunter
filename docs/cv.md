@@ -37,10 +37,8 @@ summary — until it fits. The file is `…_1p.pdf`.
 
 ## How to build
 
-- **"📄 CV" / "1 page" buttons in the HTML report** next to every vacancy: open the CV page of the web UI
-  (needs `python -m web`) and build at once. The vacancy is looked up by link in `state/jobs/<report date>.json`,
-  so it works for old reports too.
-- **The CV page** (`/cv`): a link to any vacancy or pasted text. A link not in the reports is read from the page
+- **The CV page** (`/cv`): a link to any vacancy or pasted text. A link found in `state/jobs/<date>.json` is taken
+  from that report (old reports too); one not in the reports is read from the page
   (`jobhunter/vacancy_lookup.py`: robots.txt, 1 request/s; the text comes from `JobPosting` markup, else the whole
   page). If `JobPosting` names the career site instead of the employer ("Career Hub", "Careers") or is empty, the
   company comes from the domain: `career.acme.inc` → Acme. For LinkedIn and pages that render the vacancy with
@@ -56,23 +54,32 @@ python cvgen.py <…> --one-page                               # one-page versio
 python cvgen.py --render cv_out/<date>/<file>.md             # rebuild the PDF after editing
 ```
 
-The result is `cv_out/<date>/<company>_<vacancy>[_1p].md`, `.html` and `.pdf` (headless Chrome; the Chrome path
+The result is the vacancy folder `cv_out/<date>/<Company>_<Role>/` with `<Name>_<Role>_CV[_1p].md`, `.html` and
+`.pdf` (the name comes from `name` in `cv/base.toml`). The company is not in the file name: the recruiter sees the
+name, and a CV built for one company must not go to another with a foreign name. `cv_out/auto/<date>/` and
+`cv_out/batch/<date>/` follow the same layout. PDF is printed by headless Chrome; the Chrome path
 is `settings.toml` → `[cv].chrome` or the `JOBHUNTER_CHROME` variable). Read it before sending; edit the `.md` and
 `--render`. Facts change only in `cv/base.toml` — by hand or on the Profile page of the web UI
-(header, Summary with achievements, experience with bullets, education; see [web-ui.md](web-ui.md)).
+(header, Summary with achievements, experience and projects with bullets, skill groups, education; see
+[web-ui.md](web-ui.md)), the letter template and stories on "Cover letter" and "Interview prep". A project appears only
+for vacancies with one of its topics (`requires`), so the form will not save one without topics.
 
 Base CVs without a vacancy: `python cvgen.py --base backend` and `--base ai` →
 `cv_out/<First_Last>_Backend_CV.pdf` and `<First_Last>_Backend_AI_CV.pdf` (the name comes from `name` in
 `cv/base.toml`). The default style is classic (Arial, blue headings; `settings.toml` → `[cv].style`),
 `--style harvard` uses a serif font.
 
+In the browser: "Rebuild base CVs" on the CV page (`POST /api/cv/rebuild-base`, `cvgen.rebuild_base_cvs`) builds both
+variants from the current base and puts the PDFs in place of the `[cv].files`. The variant is read from the file name
+or the label in `[cv].names` (`cvgen.base_variant`); other PDFs are not touched. A CV for several vacancies at once —
+the "Package" page (see [web-ui.md](web-ui.md)).
+
 Automatic CVs during a run (`cvgen.auto_build`: new vacancies with Fit ≥ `auto_fit_min`) are **off**
 (`[cv].auto_max = 0`): CVs are built by the button for any vacancy.
 
 ## Cover letters
 
-`jobhunter/cover_letter.py`, the "Cover letter" page of the web UI (`/cover`, API `POST /api/cover`) and the "✉️" button next
-to a vacancy in the report. Like the CV, the letter invents nothing: achievements from `[summary]` and soft skills from
+`jobhunter/cover_letter.py`, the "Cover letter" page of the web UI (`/cover`, API `POST /api/cover`). Like the CV, the letter invents nothing: achievements from `[summary]` and soft skills from
 `[cover]` in `cv/base.toml` are ranked against the vacancy (technologies, topics, text similarity) and put into a
 template: who you are → what you bring (hard) → how you work (soft) → honestly, what you have not used → a call to talk.
 
@@ -95,5 +102,9 @@ text = "I own features end to end, from design to production support."
 topics = ["architecture"]
 ```
 
-Without `[cover]` neutral wording is used. The letter is saved next to the CV:
-`cv_out/<date>/<company>_<vacancy>_cover_<style>.txt`. Read and edit it before sending — the tool sends nothing.
+Without `[cover]` neutral wording is used. The template is edited on the "Template" tab of the page
+(`cv_base.save_cover`): the phrases `greeting`, `intro`, `opening`, `lead_short`, `lead_full`, `missing`, `closing`,
+`sign` and `[[cover.soft]]`. An unknown placeholder or a single brace is an error and the file is not touched; an
+empty phrase uses the default (`cover_letter.DEFAULT_COVER`).
+
+The letter is saved next to the CV: `cv_out/<date>/<Company>_<Role>/<Name>_<Role>_cover_<style>.txt`. Read and edit it before sending — the tool sends nothing.
