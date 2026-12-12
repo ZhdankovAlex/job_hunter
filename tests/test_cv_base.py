@@ -299,12 +299,12 @@ def test_cover_save_unchanged_byte_for_byte(base):
 def test_cover_edit_empty_phrase_falls_back_to_default(base):
     cover = cv_base.read_cover()
     cover["fields"]["lead_full"] = "Relevant for {company}:"
-    cover["fields"]["missing"] = ""  # empty — the key is removed, the letter takes the default phrase
+    cover["fields"]["closing"] = ""  # empty — the key is removed, the letter takes the default phrase
     cv_base.save_cover(cover["fields"], cover["soft"])
     got = tomllib.loads(base.read_text(encoding="utf-8"))["cover"]
-    assert got["lead_full"] == "Relevant for {company}:" and "missing" not in got
+    assert got["lead_full"] == "Relevant for {company}:" and "closing" not in got
     assert len(got["soft"]) == 2  # the phrases stand above [[cover.soft]], not under the last item
-    assert cv_base.read_cover()["defaults"]["missing"].startswith("I haven't worked with {missing}")
+    assert cv_base.read_cover()["defaults"]["closing"].startswith("I'd be glad to have a call")
 
 
 def test_new_item_at_end_of_file_gets_blank_line(base):

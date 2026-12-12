@@ -663,13 +663,12 @@ class CvSkillsUpdate(ApiModel):
 
 
 class CoverFields(BaseModel):
-    """Phrases of the [cover] template; {company}, {title} come from the vacancy, in missing also {missing}."""
+    """Phrases of the [cover] template; {company}, {title} come from the vacancy."""
     greeting: str = Field(description="Greeting: Hi {company} team,")
     intro: str = Field(description="Who I am in one phrase; empty — the first phrase of the Summary")
     opening: str = Field(description="Why I write: Your {title} role matches…")
     lead_short: str = Field(description="Heading of the list in the short letter")
     lead_full: str = Field(description="Heading of the list in the full letter")
-    missing: str = Field(description="What the experience lacks (full letter): …{missing}…")
     closing: str = Field(description="The call to action")
     sign: str = Field(description="Sign-off before the name: Best regards,")
 
@@ -698,7 +697,6 @@ class CoverFieldsIn(ApiModel):
     opening: str = _PHRASE
     lead_short: str = _PHRASE
     lead_full: str = _PHRASE
-    missing: str = _PHRASE
     closing: str = _PHRASE
     sign: str = _PHRASE
 
