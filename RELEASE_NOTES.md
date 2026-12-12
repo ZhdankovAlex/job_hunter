@@ -2,6 +2,80 @@
 
 Built from the git history automatically after a push to main (`python -m jobhunter.release_notes`). Newest changes first.
 
+## 2026-12-12
+
+### Version 2: new web UI, applications, calendar, progress and more sources (#49)
+
+Server side of the redesigned web UI (templates, CSS and JS follow in the next step):
+
+README and docs/ now describe the code on this branch: Today, Calendar, Package, Progress and search analytics, Applications table and kanban, editing search settings and the CV base in the browser, Ctrl+K, the grouped sidebar and dark theme, the API list, new modules, state files and tests. The existing screenshots stay; new ones are a TODO.
+
+Retake every README screenshot on the new interface and add Today, Calendar, Application package and Search (replaces Skills). Demo data only: public vacancies, fictional applications, calendar events and CV.
+
+---------
+
+- Core and sources: new job boards, ban list, mail and CV fixes
+- sites.py: We Work Remotely, PyJobs, web3.career, EU Remote Jobs and the Hacker News "Who is hiring?" thread; boards configured in [boards].
+- banned_companies setting: geo.banned() drops such companies from the report, the rejected list, the top and Telegram.
+- http.py: text pages without a charset are decoded as UTF-8 (or the <meta> charset); a host disabled for 429 raises HostSkipped, logged once, and ATS discovery skips it quietly; recheck of "no board" is spread over days.
+- mail.py: rejections with hard line breaks, "Your application at ..." is a confirmation, a reschedule reason is not a rejection, a work format in the subject is not a company, linear-time quote and format-tail handling.
+- Filters and CV: "AI Solutions Architect / ... Engineer" is not presales; "Architect" and language levels (B2+) are not missing technologies; projects without a link or stack render; freehire falls back to apply_url.
+- market_check: choose the CV to compare, LinkedIn text check, advice rows with importance and category, "no level" row in seniority.
+- freehire_companies: one-off search for new companies in the freehire catalog.
+- Tests with Acme/Globex fixtures; no network.
+- Applications, calendar, interviews, batch package: backend modules
+- gcal: Google Calendar through its own OAuth scope and token; a preview before creating an event, never any guests, no duplicates (private event property), upcoming calls, a copy of the calendar for the Calendar page, company and stage detection for events
+- interviews: letters about one meeting merge into one meeting with a kind and a round number; hiring processes with wait, duration and outcome; the "Interviews" analytics section (three rings)
+- manual_apps: event position (title), "On hold" kind, editing and deleting recorded events through tomlkit (comments and own keys stay in place)
+- applications_report: company card with timeline and files, board data and view, funnel tiles, "can reapply" filter and notes, role column, on-hold status; mail.Event carries the manual event address and position
+- batch: CV and letter per vacancy of a report ("Package" page backend), "sent" writes an applied event to the log; vacancies on hold count as in progress
+- interview_prep: labels for behavioural questions; tokens.css: --panel, --fg-2, --info for the new report pieces
+- Tests: test_gcal, test_interviews, test_batch, test_manual_apps and the extended test_applications_report on fictional Acme / Globex data
+- Progress and analytics: new Progress page backend, report preview layout
+- gamification: the message of the day and quotes are gone (they duplicated "Today"); XP is a per-rule count shown in "Where XP comes from"; four top tiles (rank, workday streak, week, goal weeks in a row); one collapsed-row badge list with an "All badges" toggle; Soon (company, day, stage, vacancy link) with a stage-specific prep tip and checklists; report_leads, waiting_days, vacancy_url and company_vacancies for Today and the prep page; rejections count like the trend chart; the "Search analytics" block at the bottom
+- progress_charts: the year activity map as squares, "Counts / Shares" toggle, an "all time" period, distinct companies under the applications tile, the "from application to rejection" histogram
+- search_insights (new): rejection speed, Fit vs outcome and funnel conclusions, each with an action and a link; a Fit-group table
+- html_report: the vacancies report is a narrow five-column table with a resizable preview panel (Fit badge, why this Fit, application button that is disabled while the company is in progress, details collapsed), a header with a filter, a "Show" select and a Fit threshold; short locations; sortable date column; "on hold" count in the applications line
+- industry.labels_text; the Markdown report says "Industry" instead of "Category"
+- Tests: test_gamification, test_progress_charts, test_search_insights, test_html_report_layout, test_report_industry_column, test_report_sections
+- Search and CV base settings: backend for editing from the browser
+- search_config: companies.txt (edit in place, duplicates merged, intermediary flag), staffing_blacklist.txt (whole-text edit, `re:` patterns checked), settings.toml fields and sections via tomlkit (comments kept, whole file validated by the settings model, new settings applied at once)
+- cv_base: projects, CV skills groups, cover letter template ([cover], [[cover.soft]], phrase substitutions checked), STAR stories with a source; a new list item at the end of the file gets a blank line
+- cv_profile: the role (the part of [headline] before "|") is read and written
+- cvgen: base_variant / build_base / rebuild_base_cvs (rebuild the base PDFs in place of [cv].files); CVs and letters go to cv_out/<date>/<Company>_<Role>/<Name>_<Role>_CV (no company in the file name); cover letter intro is a template
+- market_check: CV choice labels use the vacancy folder name
+- Tests: test_search_config, test_cv_rebuild_base, test_cv_layout, new cases in test_cv_base and test_cv_profile
+- Web server: new pages, endpoints and nav sections
+- nav grouped into sections (Today, Vacancies, Applications, Documents, Settings), a counter for Applications, the overall run status and percent shared by all views
+- pages: Today (next step, strong vacancies, who is silent), Calendar, Package (batch), Search settings (replaces Skills; /skills redirects), CV base choice on CV vs market
+- endpoints: Search settings (companies, staffing agencies, settings.toml fields and sections), CV base (projects, skills, cover template, stories), rebuild base CVs, batch build / sent, application event get / change / delete, Google Calendar (status, connect, preview, create, upcoming, agenda copy), LinkedIn check
+- interview prep by company and stage (?company=&stage=), profile role
+- template filters ddmm, status_pill, plural; cache.refreshing
+- tests: test_web (sections, Today, run state), test_web_api (new endpoints), test_api_schema (new write endpoints, tmp copies of every file they write)
+- placeholder templates (today, calendar, batch, search, a flat nav in base.html) until the UI step replaces them
+- Web UI v2: design system, grouped sidebar, new pages
+- tokens.css: graphite + violet palette, dark by default, spacing scale (--sp-*)
+- app.css: component layer, grouped sidebar (5 sections, SVG icons, no emoji), Ctrl+K page palette, calendar, batch and prep styles
+- New pages and scripts: Today, Calendar, Package (batch), Prep, Search settings (companies, staffing, filters and sources tabs); calendar.js, applications.js, batch.js, prep.js, search.js, today.js
+- Mini run window (Document PiP) and a notification when a run ends; run pill and tab title in pill.js
+- Pipeline header and tabs, Sources tabs, Profile tabs, Market page with LinkedIn text check
+- Reports use the dark theme by default (system on file://)
+- Tests: sidebar, Today, Applications header, Pipeline and Sources layout, command palette, Search settings, cover page fields; test_styles updated for the new tokens
+- Docs for v2: new pages, data flow, API, settings and state files
+- Screenshots of the v2 UI on demo data; two fixes they exposed
+- Companies: the "Companies" column of the industry table was empty, and industries without vacancies in the archive were hidden
+- Interview prep: the intro pitch claimed "almost four years" at the previous job and repeated the current one when the CV base has a single job
+- Port the remaining v2 gaps: Telegram parsers, Talanto, missing tests
+- Telegram: parsers for jobs404, cyithr, free-form recruiter channels and vibejobs.ru
+- Talanto source, disabled by default
+- tests no longer touch the real state/ (run progress and web cache fixtures)
+- tests for CLI entry points, tab status, mini window and web pages
+- fix: different postings with one title are no longer merged into one row
+- fix: `cvgen.py --render` warns when the one-page variant spills onto a second page
+- docs: sources, filters, testing
+
+<sub>bba6d7c</sub>
+
 ## 2026-11-26
 
 ### Cleanup: dead code removed, docs checked against the code (#46)
