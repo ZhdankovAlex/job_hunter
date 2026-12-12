@@ -1,5 +1,6 @@
 """Smoke test of the web UI on empty data — as on a clean machine: pages open, the cache works."""
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -285,3 +286,147 @@ def test_nav_counter_counts_companies_in_process(client, monkeypatch) -> None:
     web.cache._memory_cache.clear()
     monkeypatch.setattr(ar, "StatusIndex", lambda: SimpleNamespace(items=items[2:]))
     assert web.nav_counts() == {"applications": 0, "apps_total": 1}
+
+
+def test_sidebar_sections_markup(client):
+    """The sidebar is flat: a section has a label and all its pages, the section of the open page is marked cur."""
+    http, web, _ = client
+    keys = [key for s in [*web.NAV, web.SETTINGS] for key, _, _ in s[3]]
+    html = http.get("/companies").text
+    assert '<div class="nav-sec cur" data-sec="vacancies">' in html
+    assert '<div class="nav-sec" data-sec="documents">' in html
+    assert '<div class="nav-sec-label nav-label">Documents</div>' in html
+    assert '<a href="/companies" class="on" title="Companies" aria-current="page">' in html
+    for key in keys:
+        assert f'href="/{key}"' in html  # the pages of every section are visible
+    assert 'data-sec="today"' not in html  # a one-page section is a plain link
+
+
+def test_today_layout(client, tmp_path):
+    """Today: a header with "Start run" and "Review new", "Next step", two tiles and the rank strip,
+    strong vacancies on the left, calls and "silent" on the right; the run block is a compact strip with "Stop" and a link
+    to Pipeline (pipeline.js drives it through the same ids)."""
+    http, _, jobs = client
+    (jobs / "2026-11-30.json").write_text(json.dumps([
+        {"company": "Acme", "fit": 91, "title": "Senior Backend Engineer", "url": "https://example.com/a",
+         "location": "Remote"}]), encoding="utf-8")
+    page = http.get("/today").text
+    assert 'class="page-head"' in page and 'href="/reports?file=jobs_2026-11-30.html"' in page
+    assert "Next step" in page and page.count('class="tile kpi"') == 2
+    # gamification is one strip with a link to Progress: rank, streak, XP to the next one
+    strip = page.split('class="card rank-strip"', 1)[1].split("</section>", 1)[0]
+    assert "streak" in strip and "XP" in strip
+    assert re.findall(r"<a [^>]*>[^<]*</a>", strip) == ['<a class="push small" href="/progress">Progress →</a>']
+    assert "Senior Backend Engineer" in page and 'href="https://example.com/a"' in page
+    assert "Silent for over 7 days" in page and 'id="calls"' in page
+    for id_ in ("run-strip", "headline", "overall-fill", "overall-pct", "overall-eta", "stop-btn", "script", "subline"):
+        assert f'id="{id_}"' in page
+    assert 'href="/pipeline"' in page and "http://127.0.0.1" not in page  # the step links are relative
+
+
+def test_today_review_new_opens_report_on_new_mode(client, monkeypatch):
+    """"Review new" opens the report right on "New" (mode `new` of the "Show" select in the report), not on all
+    collected vacancies: /reports?…&mode=new hands the mode to the frame, reports.html sets it after load."""
+    http, web, jobs = client
+    (jobs / "2026-11-30.json").write_text("[]", encoding="utf-8")
+    assert 'href="/reports?file=jobs_2026-11-30.html&amp;mode=new"' in http.get("/today").text
+    monkeypatch.setattr(web, "report_list", lambda: [{"date": "2026-11-30", "file": "jobs_2026-11-30.html",
+                                                      "size_kb": 1, "built": "10:00", "md": False}])
+    page = http.get("/reports?file=jobs_2026-11-30.html&mode=new").text
+    assert 'data-mode="new"' in page and "getElementById('mode')" in page
+    assert 'data-mode="<' not in http.get("/reports?file=jobs_2026-11-30.html&mode=<x>").text  # a foreign value is ignored
+    assert "data-mode" not in http.get("/reports?file=jobs_2026-11-30.html").text.split("<iframe", 1)[1].split(">", 1)[0]
+
+
+def test_applications_head_in_one_row(client, monkeypatch):
+    """Applications: a one-line header with "N companies", a search and the main button "＋ Add application";
+    "＋ Event" and "↻ Refresh mail" are secondary."""
+    http, web, _ = client
+    monkeypatch.setattr(web, "nav_counts", lambda: {"apps_total": 3})
+    main = http.get("/applications").text.split('<main class="full">', 1)[1].lstrip()
+    head = main.split("</header>", 1)[0]
+    assert main.startswith('<header class="page-head">') and "<h1>Applications</h1>" in head
+    assert '<span class="count">3 companies</span>' in head and 'id="apps-q"' in head
+    assert re.findall(r"<button([^>]*)>", head) == [' id="toggle-form"', ' data-run="applications"',
+                                                     ' id="add-applied" class="primary"']
+
+
+def test_command_palette_lists_every_page(client):
+    """Ctrl+K: the go-to dialog is on every page, and its list is the same sections as in the sidebar (NAV + SETTINGS)."""
+    http, web, _ = client
+    html = http.get("/today").text
+    assert '<dialog class="cmdk" id="cmdk"' in html and 'id="cmdk-open"' in html
+    raw = re.search(r'<script id="cmdk-pages" type="application/json">(.*?)</script>', html, re.S)
+    assert raw
+    pages = [key for sec in json.loads(raw.group(1)) for key, _, _ in sec[3]]
+    assert pages == [key for s in [*web.NAV, web.SETTINGS] for key, _, _ in s[3]]
+
+
+def test_search_settings_page_has_skill_weights(client):
+    """Search settings is everything that affects vacancy selection, in tabs; the first is skill weights (formerly "Skills").
+    The old /skills address leads there, and Pipeline has a button to it."""
+    http, web, _ = client
+    keys = [key for s in [*web.NAV, web.SETTINGS] for key, _, _ in s[3]]
+    assert "search" in keys and "skills" not in keys
+    page = http.get("/search").text
+    assert 'data-pane="skills"' in page and 'data-tab="skills"' in page and 'id="skill-table"' in page
+    r = http.get("/skills", follow_redirects=False)
+    assert r.status_code in (301, 302, 307, 308) and r.headers["location"] == "/search#skills"
+    assert 'href="/search"' in http.get("/pipeline").text
+
+
+def test_page_head_keeps_title_count_and_context_in_one_group() -> None:
+    """The count and the context are one grey line "117 · …" in a group with h1 (.page-name, a shared baseline),
+    not separate elements centred in the row: they used to stand at different heights."""
+    from web.app import templates
+    ui = templates.env.get_template("_ui.html").module
+    html = str(ui.page_head("Companies", 117, ctx="17 industries"))
+    assert '<div class="page-name"><h1>Companies</h1><span class="page-ctx"><span class="count">117</span> · 17 industries</span></div>' in html
+    assert templates.env.filters["plural"](3, "company", "companies") == "3 companies"
+
+
+def test_sources_tabs_and_open_table(client, monkeypatch, tmp_path):
+    """Sources: sections as tabs in the header, the table of all sources is open at once, a filter and search above it."""
+    http, web, _ = client
+    sources = tmp_path / "sources.json"
+    sources.write_text(json.dumps({
+        "Acme": {"kind": "ats", "jobs": 5, "error": "", "platform": "lever", "slug": "acme"},
+        "Globex": {"kind": "ats", "jobs": 0, "error": ""},
+    }), encoding="utf-8")
+    monkeypatch.setattr(web, "SOURCES_FILE", sources)
+    monkeypatch.setattr(web.coverage, "gaps", lambda s: {
+        "groups": [{"key": "no_board", "title": "Board not found", "hint": "", "count": 1}],
+        "rows": [{"name": "Globex", "reason": "no_board", "detail": "", "checked": "2026-12-03"}], "reports": 1})
+    html = http.get("/sources").text
+    head = html.split('<header class="page-head">', 1)[1].split("</header>", 1)[0]
+    assert "2 sources" in head
+    for tab in ("all", "telegram", "freehire"):
+        assert f'data-tab="{tab}"' in head
+        assert f'data-pane="{tab}"' in html
+    assert "<details class=\"card fold\"" not in html
+    pane = html.split('data-pane="all"', 1)[1].split('data-pane="telegram"', 1)[0]
+    assert pane.index('data-seg="gap"') < pane.index('id="q"') < pane.index('id="sources"')
+    for column in ("Source", "Type", "Vacancies fetched", "Last run", "Why empty"):
+        assert f">{column}</th>" in pane
+    assert "lever / acme" in pane and "checked 03.12" in pane
+
+
+def test_pipeline_layout(client) -> None:
+    """Pipeline: a header with the last run and the start buttons, the stages as a strip above the tabs
+    "Feed / Where vacancies come from / What is dropped" (three columns to the screen bottom stood almost empty)."""
+    from jobhunter import progress
+    http, _, _ = client
+    page = http.get("/pipeline").text
+    assert "no runs yet" in page
+    progress.PROGRESS_FILE.write_text(json.dumps({"started": "2026-12-10T12:16:21"}), encoding="utf-8")
+    page = http.get("/pipeline").text
+    head = page.split('class="page-head"', 1)[1].split("</header>", 1)[0]
+    assert "last run 10.12 12:16" in head
+    for part in ('data-run="all"', 'data-run="main"', 'data-run="applications"', 'id="stop-btn"', 'href="/search"'):
+        assert part in head
+    assert page.index('class="skip-opts"') > page.index("</header>")
+    assert [page.index(f'data-pane="{name}"') for name in ("log", "src", "drop")] == sorted(
+        page.index(f'data-pane="{name}"') for name in ("log", "src", "drop"))
+    assert page.index('id="stages"') < page.index('class="pf-tabs"') < page.index('id="feed"')
+    for id_ in ("now", "skip-btn", "tiles", "kinds", "rejects", "errors-box"):
+        assert f'id="{id_}"' in page

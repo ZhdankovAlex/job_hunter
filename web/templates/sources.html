@@ -1,136 +1,149 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
 {% block title %}Sources · job-hunter{% endblock %}
-{% set kind_names = {"ats": "Company ATS boards", "aggregator": "Aggregators", "site": "Sites without an ATS", "career_page": "Career pages"} %}
+{% set kind_names = {"ats": "Company ATS boards", "aggregator": "Aggregators", "site": "Sites without ATS", "career_page": "Career pages"} %}
+{% set kind_short = {"ats": "ATS", "aggregator": "aggregator", "site": "site", "career_page": "career page"} %}
 {% block content %}
-{% set lead %}{% if built %}From the last run ({{ built }}).{% else %}The data appears after the first run with the new script version.{% endif %}
-  How many vacancies each source gave before the filters.{% endset %}
-{{ ui.page_head("Sources", lead=lead) }}
+{% set lead %}{% if built %}From the latest run ({{ built }}).{% else %}Data appears after the first run with the new script version.{% endif %}
+  “Vacancies fetched” is how many the source gave before filters.
+  {% if gaps.reports is not none %}“No matches” counts the last {{ gaps.reports }} reports.{% endif %}
+  Sites and Telegram channels that are not connected at all (blocked by robots.txt, the vacancies are collected by a script…)
+  are listed with reasons in <code>docs/sources.md</code>.{% endset %}
+{% call ui.page_head("Sources", lead=lead, ctx=(rows|length|plural("source", "sources") ~ " · run " ~ built) if built else "after the first run") %}
+  <nav class="pf-tabs">
+    <button type="button" data-tab="all">All sources</button>
+    <button type="button" data-tab="telegram">Telegram channels <span class="pf-count">{{ telegram|length }}</span></button>
+    <button type="button" data-tab="freehire">freehire.me queries <span class="pf-count">{{ freehire|length }}</span></button>
+  </nav>
+{% endcall %}
 
-<section class="tiles wide" style="--n: {{ kinds|length + 3 }}">
-  {% for kind, k in kinds.items() %}
-  <div class="tile"><b>{{ k.jobs }}</b><span>{{ kind_names.get(kind, kind) }}: {{ k.sources }} sources
-    · empty {{ k.empty }}{% if k.errors %} · <em class="bad">errors {{ k.errors }}</em>{% endif %}</span></div>
-  {% endfor %}
-  <div class="tile"><b>{{ telegram|length }}</b><span>Telegram channels</span></div>
-  <div class="tile"><b>{{ freehire|length }}</b><span>freehire.me queries</span></div>
-  <a class="tile tile-link" href="#all-sources" id="gaps-tile"><b>{{ gaps.rows|length }}</b><span>companies without vacancies in the report ↓</span></a>
-</section>
+<div data-pane="all" hidden>
+  <section class="tiles wide" style="--n: {{ kinds|length + 3 }}">
+    {% for kind, k in kinds.items() %}
+    <div class="tile"><b>{{ k.jobs }}</b><span>{{ kind_names.get(kind, kind) }}: {{ k.sources }} sources
+      · empty {{ k.empty }}{% if k.errors %} · <em class="bad">errors {{ k.errors }}</em>{% endif %}</span></div>
+    {% endfor %}
+    <a class="tile tile-link" href="#telegram" data-go="telegram"><b>{{ telegram|length }}</b><span>Telegram channels</span></a>
+    <a class="tile tile-link" href="#freehire" data-go="freehire"><b>{{ freehire|length }}</b><span>freehire.me queries</span></a>
+    <a class="tile tile-link" href="#gaps" id="gaps-tile"><b>{{ gaps.rows|length }}</b><span>companies with no vacancies in the report</span></a>
+  </section>
 
-<section class="grid two">
-  <div class="card">
-    <h2>Telegram channels</h2>
-    {% if telegram %}
-    <div class="chips">{% for ch in telegram %}<a class="chip" href="https://t.me/s/{{ ch }}" target="_blank">@{{ ch }}</a>{% endfor %}</div>
-    {% else %}
-    <p class="small">Turned off: settings.toml → [telegram] enabled = true and a list of channels.</p>
-    {% endif %}
+  {% if rows %}
+  {% set not_read = ("error", "verify", "manual", "no_board") %}
+  {% set titles = {} %}{% for g in gaps.groups %}{% set _ = titles.update({g.key: g.title}) %}{% endfor %}
+  <div class="row">
+    <div class="feed-filter" id="seg">
+      <button type="button" class="on" data-seg="">all {{ rows|length }}</button>
+      <button type="button" data-seg="ok" title="The company has vacancies in the reports; aggregators and boards gave vacancies in the last run">in the report {{ rows|length - gaps.rows|length }}</button>
+      <button type="button" data-seg="gap" title="The source gave nothing to the report: not read at all, or read but empty">no vacancies {{ gaps.rows|length }}</button>
+    </div>
+    <select id="kind" aria-label="Source type">
+      <option value="">any type</option>
+      {% for kind in kinds %}<option value="{{ kind }}">{{ kind_names.get(kind, kind) }}</option>{% endfor %}
+    </select>
+    <select id="reason" aria-label="Why empty">
+      <option value="">any reason</option>
+      {% for label, keys in (("not read", true), ("read, but empty", false)) %}
+      <optgroup label="{{ label }}">
+        {% for g in gaps.groups if (g.key in not_read) == keys %}<option value="{{ g.key }}" title="{{ g.hint }}">{{ g.title }} {{ g.count }}</option>{% endfor %}
+      </optgroup>
+      {% endfor %}
+    </select>
+    <input id="q" class="filter-search push" type="search" placeholder="Source name…" aria-label="Search sources">
   </div>
-  <div class="card">
-    <h2>freehire.me queries</h2>
+  <p class="muted small" id="reason-hint" hidden></p>
+  <div class="card table-wrap">
+    <table class="data" id="sources">
+      <thead><tr><th>Source</th><th>Type</th><th class="num">Vacancies fetched</th><th class="num">Last run</th><th>Why empty</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr data-kind="{{ r.kind }}" data-reason="{{ r.reason or 'ok' }}">
+        <td><b>{{ r.name }}</b></td>
+        <td class="small muted">{{ kind_short.get(r.kind, r.kind) }}{% if r.platform %} · {{ r.platform }} / {{ r.slug }}{% elif r.empty_board %} · {{ r.empty_board|replace("/", " / ") }}{% endif %}</td>
+        <td class="num{{ ' muted' if not r.jobs }}">{{ r.jobs }}</td>
+        <td class="num small muted">{{ built[:5] }}</td>
+        <td class="small">{% if r.reason %}<span class="{{ 'bad' if r.reason == 'error' }}">{{ titles[r.reason] }}</span>{% if r.detail %}<span class="muted"> · {{ r.detail }}</span>{% endif %}{% if r.checked %}<span class="muted"> · checked {{ r.checked|ddmm }}</span>{% endif %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted small" id="none" hidden>Nothing found: change the filter or the query.</p>
+  </div>
+  {% else %}
+  {{ ui.empty("No sources yet", "The table appears after a run.") }}
+  {% endif %}
+</div>
+
+<div data-pane="telegram" hidden>
+  <section class="card">
+    <div class="chips">{% for ch in telegram %}<a class="chip" href="https://t.me/s/{{ ch }}" target="_blank">@{{ ch }}</a>{% endfor %}</div>
+  </section>
+</div>
+
+<div data-pane="freehire" hidden>
+  <section class="card narrow">
     <ul class="queries">
       {% for q in freehire %}
       <li class="{{ 'muted' if q.skipped }}">
         <div class="q-head"><b>{{ q.title }}</b>
           {% if q.skipped %}<span class="small">not run</span>
-          {% elif q.fetched is not none %}<span class="small">received <b>{{ q.fetched }}</b>{% if q.total %} of {{ q.total }} on the site{% endif %}</span>{% endif %}
+          {% elif q.fetched is not none %}<span class="small">fetched <b>{{ q.fetched }}</b>{% if q.total %} of {{ q.total }} on the site{% endif %}</span>{% endif %}
         </div>
         <div class="chips">{% for k, v in q.params.items() if k not in ("limit", "sort", "order", "description_format", "offset") and v != "" %}<span class="chip">{{ k }}: {{ v }}</span>{% endfor %}</div>
       </li>
       {% endfor %}
     </ul>
-  </div>
-</section>
-
-{% set not_read = ("error", "verify", "manual", "no_board") %}
-{% set titles = {} %}{% for g in gaps.groups %}{% set _ = titles.update({g.key: g.title}) %}{% endfor %}
-<details class="card fold" id="all-sources">
-  <summary>
-    <h2>All sources <span class="muted small">{{ rows|length }} · without vacancies in the report {{ gaps.rows|length }}</span></h2>
-    <span class="muted small">How many vacancies each source gave and why it is empty, if it is.
-      {% if gaps.reports is not none %}"None matching" is based on the last {{ gaps.reports }} reports.{% endif %}</span>
-  </summary>
-  <div class="filter-block">
-    <div class="filters">
-      <div class="feed-filter" id="kind-filter">
-        <span class="filter-sep">kind:</span>
-        <button class="on" data-kind="">all</button>
-        {% for kind in kinds %}<button data-kind="{{ kind }}">{{ kind_names.get(kind, kind) }}</button>{% endfor %}
-      </div>
-      <div class="filters" id="reason-filter">  <!-- one button group on three lines -->
-        <div class="feed-filter">
-          <span class="filter-sep">result:</span>
-          <button class="on" data-reason="">all</button>
-          <button data-reason="ok" title="The company has vacancies in the reports; aggregators and boards gave vacancies in the last run">in the report {{ rows|length - gaps.rows|length }}</button>
-          <button data-reason="gap" title="The source gave nothing to the report: not read at all, or read but empty">no vacancies {{ gaps.rows|length }}</button>
-        </div>
-        <div class="feed-filter">
-          <span class="filter-sep">not read:</span>
-          {% for g in gaps.groups if g.key in not_read %}<button data-reason="{{ g.key }}" title="{{ g.hint }}">{{ g.title }} {{ g.count }}</button>{% endfor %}
-        </div>
-        <div class="feed-filter">
-          <span class="filter-sep">read, but empty:</span>
-          {% for g in gaps.groups if g.key not in not_read %}<button data-reason="{{ g.key }}" title="{{ g.hint }}">{{ g.title }} {{ g.count }}</button>{% endfor %}
-        </div>
-      </div>
-      <div class="toggles">
-        <span class="filter-sep">search:</span>
-        <input id="q" class="filter-search" type="search" placeholder="Source name…">
-      </div>
-    </div>
-  </div>
-  <p class="muted small" id="reason-hint"></p>
-  <div class="table-wrap">
-  <table class="data" id="sources">
-    <thead><tr><th>Source</th><th>Kind</th><th>ATS / board</th><th class="num">Vacancies</th><th>Why empty</th><th>Checked</th></tr></thead>
-    <tbody>
-    {% for r in rows %}
-    <tr data-kind="{{ r.kind }}" data-reason="{{ r.reason or 'ok' }}">
-      <td>{{ r.name }}</td>
-      <td class="muted small">{{ kind_names.get(r.kind, r.kind) }}</td>
-      <td class="small">{% if r.platform %}{{ r.platform }} / {{ r.slug }}{% elif r.empty_board %}{{ r.empty_board|replace("/", " / ") }}{% elif r.kind == "ats" %}<span class="muted">not found</span>{% endif %}</td>
-      <td class="num">{% if r.jobs %}<b>{{ r.jobs }}</b>{% else %}<span class="muted">0</span>{% endif %}</td>
-      <td class="small">{% if r.reason %}<span class="{{ 'bad' if r.reason == 'error' }}">{{ titles[r.reason] }}</span>{% if r.detail %}<span class="muted"> · {{ r.detail }}</span>{% endif %}{% endif %}</td>
-      <td class="small muted">{{ r.checked }}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  <p class="muted small">Sites and Telegram channels that are not connected at all (closed in robots.txt, vacancies are collected by a script…)
-    are listed with the reasons in <code>docs/sources.md</code>.</p>
-</details>
+  </section>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
-// "All sources": collapsed by default, the state is remembered; filters by kind and result + search
-const box = document.getElementById('all-sources'), q = document.getElementById('q'), hint = document.getElementById('reason-hint');
+// page tabs; the open one is in the address (#telegram), and a link opens that one
+const tabs = [...document.querySelectorAll('.pf-tabs button')].map(b => b.dataset.tab);
+function showTab(name) {
+  document.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== name; });
+  document.querySelectorAll('.pf-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  history.replaceState(null, '', '#' + name);
+}
+document.querySelectorAll('.pf-tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+document.querySelectorAll('[data-go]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); showTab(a.dataset.go); }));
+
+// table: the "in the report / no vacancies" segment, type, reason and search work together
 const rows = [...document.querySelectorAll('#sources tbody tr')];
-let kind = '', reason = '';
+const q = document.getElementById('q'), kind = document.getElementById('kind'), reason = document.getElementById('reason');
+let seg = '';
 function apply() {
   const text = q.value.trim().toLowerCase();
   for (const r of rows) {
     const rr = r.dataset.reason;
-    const okReason = !reason || (reason === 'gap' ? rr !== 'ok' : rr === reason);
-    r.hidden = !((!kind || r.dataset.kind === kind) && okReason && (!text || r.cells[0].textContent.toLowerCase().includes(text)));
+    const okSeg = !seg || (seg === 'gap') === (rr !== 'ok');
+    r.hidden = !(okSeg && (!kind.value || r.dataset.kind === kind.value) && (!reason.value || rr === reason.value)
+      && (!text || r.cells[0].textContent.toLowerCase().includes(text)));
   }
+  const hint = document.getElementById('reason-hint');
+  hint.textContent = reason.selectedOptions[0].title;
+  hint.hidden = !hint.textContent;
+  document.getElementById('none').hidden = rows.some(r => !r.hidden);
 }
-function pick(group, btn) {
-  document.querySelectorAll(`#${group} button`).forEach(x => x.classList.toggle('on', x === btn));
+function pickSeg(value) {
+  seg = value;
+  document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.seg === value));
 }
-document.querySelectorAll('#kind-filter button').forEach(b => b.addEventListener('click', () => { kind = b.dataset.kind; pick('kind-filter', b); apply(); }));
-document.querySelectorAll('#reason-filter button').forEach(b => b.addEventListener('click', () => {
-  reason = b.dataset.reason; pick('reason-filter', b); hint.textContent = b.title || ''; apply();
-}));
-q.addEventListener('input', apply);
-
-box.open = localStorage.getItem('sources-open') === '1' || location.hash === '#gaps';
-box.addEventListener('toggle', () => localStorage.setItem('sources-open', box.open ? '1' : '0'));
+if (rows.length) {
+  // a reason exists only for empty sources, so it and the segment do not contradict each other
+  document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => {
+    pickSeg(b.dataset.seg); if (seg !== 'gap') reason.value = ''; apply();
+  }));
+  reason.addEventListener('change', () => { if (reason.value) pickSeg('gap'); apply(); });
+  kind.addEventListener('change', apply);
+  q.addEventListener('input', apply);
+}
 function showGaps() {
-  box.open = true;
-  document.querySelector('#reason-filter button[data-reason="gap"]').click();
+  showTab('all');
+  if (rows.length) document.querySelector('#seg button[data-seg="gap"]').click();
 }
-document.getElementById('gaps-tile').addEventListener('click', showGaps);
+document.getElementById('gaps-tile').addEventListener('click', e => { e.preventDefault(); showGaps(); });
 if (location.hash === '#gaps') showGaps();
+else showTab(tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : tabs[0]);
 </script>
 {% endblock %}

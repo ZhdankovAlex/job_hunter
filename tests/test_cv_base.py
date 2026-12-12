@@ -380,3 +380,12 @@ def test_story_with_source_reaches_prep(base):
 def test_delete_all_stories_removes_section(base):
     assert cv_base.save_stories([])["stories"] == []
     assert "stories" not in tomllib.loads(base.read_text(encoding="utf-8"))
+
+
+def test_cover_page_has_field_for_every_phrase(base):
+    """Field names are the same on the page and in errors (COVER_LABELS); every template phrase has a field."""
+    import web.app as web
+    assert tuple(cv_base.COVER_LABELS) == cv_base.COVER_KEYS
+    page = TestClient(web.app).get("/cover").text
+    assert all(f'<input name="{k}"' in page for k in cv_base.COVER_KEYS)
+    assert all(f'data-pane="{p}"' in page for p in ("build", "template"))

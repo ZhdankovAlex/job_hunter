@@ -1,16 +1,16 @@
-// Pipeline page: listens to /api/progress/stream and redraws the blocks.
+// The pipeline page (and the run button with the progress strip on Today): listens to /api/progress/stream and redraws the blocks.
 const $ = id => document.getElementById(id);
-const ICONS = { pending: '·', running: '▶', done: '✔', failed: '✖', skipped: '–' };
-const KIND_NAMES = { ats: 'Company ATS boards', aggregator: 'Aggregators', site: 'Sites without an ATS', career_page: 'Career pages' };
+const STAGE_TEXT = { pending: 'waiting', running: 'running', done: 'done', failed: 'failed', skipped: 'skipped' };
+const KIND_NAMES = { ats: 'Company ATS boards', aggregator: 'Aggregators', site: 'Sites without ATS', career_page: 'Career pages' };
 const COUNTER_NAMES = {
-  fetched: 'vacancies collected', matched: 'passed filters', new: 'in the report', telegram: 'from Telegram',
-  rejected: 'rejected with a reason', new_today: 'new today', companies: 'companies in applications',
+  fetched: 'vacancies fetched', matched: 'passed the filters', new: 'in the report', telegram: 'from Telegram',
+  rejected: 'dropped with a reason', new_today: 'new today', companies: 'companies in applications',
   unknown_letters: 'letters without a company',
 };
 const STATUS_TEXT = { running: 'running', done: 'done', failed: 'failed', interrupted: 'interrupted', stopped: 'stopped' };
 let feedKind = 'all';
 document.querySelectorAll('.feed-filter button').forEach(b => { b.dataset.label = b.textContent; });
-let last = null;
+let last = null, offline = false;
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function dur(sec) {
@@ -25,9 +25,11 @@ function render(d) {
   last = d;
   if (!d) {
     $('headline').textContent = 'No runs yet';
-    $('subline').textContent = 'Click "Start run".';
+    $('subline').textContent = 'Press “Start run”.';
     return;
   }
+  if (offline) return renderOffline(d);
+  document.body.classList.remove('is-offline');
   const running = d.status === 'running';
   document.body.classList.toggle('is-running', running);
   document.querySelectorAll('[data-run]').forEach(b => b.disabled = d.busy);
@@ -35,35 +37,38 @@ function render(d) {
   if (stop.hidden === !!d.busy) { stop.hidden = !d.busy; stop.disabled = false; stop.textContent = '⏹ Stop run'; }
   $('script').textContent = `${d.script}.py · ${STATUS_TEXT[d.status] || d.status}`;
   const stage = d.stages.find(s => s.key === d.stage);
-  $('headline').textContent = running && stage ? stage.title
-    : d.status === 'done' ? 'Run finished' : d.status === 'failed' ? 'Run failed' : d.status === 'stopped' ? 'Run stopped' : 'Run interrupted';
+  $('headline').textContent = running && d.next_script ? `Starting ${d.next_script}…` : running && stage ? stage.title
+    : running ? 'Run in progress' : d.status === 'done' ? 'Run finished' : d.status === 'failed' ? 'Run failed' : d.status === 'stopped' ? 'Run stopped' : 'Run interrupted';
   const queue = d.queue && d.queue.length > 1 ? ` · next: ${d.queue.slice(1).join(', ')}` : '';
   $('subline').textContent = `started ${d.started.slice(11, 16)} · elapsed ${dur(d.elapsed)}${queue}`;
 
-  // overall progress: by time if there is a run history, otherwise by the number of stages
+  // the server computes the overall progress (run_state): the same number is in the badge and the browser tab
   const doneStages = d.stages.filter(s => ['done', 'skipped'].includes(s.status)).length;
-  let pct = d.stages.length ? 100 * doneStages / d.stages.length : 0;
-  if (running && d.eta_total != null) pct = 100 * d.elapsed / (d.elapsed + d.eta_total);
-  if (!running) pct = d.status === 'done' ? 100 : pct;
-  $('overall-fill').style.width = pct.toFixed(1) + '%';
-  $('overall-pct').textContent = `${Math.round(pct)}% · stage ${Math.min(doneStages + (running ? 1 : 0), d.stages.length)} of ${d.stages.length}`;
-  $('overall-eta').textContent = running
-    ? (d.eta_total != null ? `until the end ≈ ${dur(d.eta_total)}` : 'the estimate appears after the first full run')
+  const pct = d.percent || 0;
+  $('overall-fill').style.width = pct + '%';
+  $('overall-pct').textContent = d.next_script ? `${pct}% · starting ${d.next_script}`
+    : `${pct}% · stage ${Math.min(doneStages + (running ? 1 : 0), d.stages.length)} of ${d.stages.length}`;
+  $('overall-eta').textContent = d.next_script ? '' : running
+    ? (d.eta_total != null ? `until the end ≈ ${dur(d.eta_total)}` : 'an estimate appears after the first full run')
     : `took ${dur(d.elapsed)}`;
 
+  if (!$('stages')) return;  // Today: only the start block, no stages or feed
+  const day = `${d.started.slice(8, 10)}.${d.started.slice(5, 7)} ${d.started.slice(11, 16)}`;
+  $('last-run').textContent = `${running ? 'run in progress since' : 'last run'} ${day}`;
+
   $('stages').innerHTML = d.stages.map(s => {
-    const p = s.total ? 100 * s.done / s.total : (s.status === 'done' ? 100 : 0);
-    const t = spent(s);
-    return `<li class="st ${s.status}">
-      <span class="ic">${ICONS[s.status]}</span>
-      <div class="st-body">
-        <div class="st-title">${esc(s.title)}${s.note ? ` <span class="muted small">— ${esc(s.note)}</span>` : ''}</div>
-        ${s.total || s.status === 'running' ? `<div class="st-bar"><i style="width:${p}%"></i></div>` : ''}
-        <div class="st-meta">${s.total ? `${s.done} / ${s.total}` : ''}${t != null ? ` · ${dur(t)}` : ''}</div>
-      </div></li>`;
+    const p = s.total ? 100 * s.done / s.total : 0;
+    const time = spent(s);
+    const meta = [s.total ? `${s.done} / ${s.total}` : STAGE_TEXT[s.status] || s.status, time != null ? dur(time) : '', s.note]
+      .filter(Boolean).join(' · ');
+    return `<li class="st ${s.status}" title="${esc(s.title)}${s.note ? ` — ${esc(s.note)}` : ''}">
+      <div class="st-title">${esc(s.title)}</div>
+      <div class="st-meta">${esc(meta)}</div>
+      ${s.status === 'running' ? `<div class="st-bar"><i style="width:${p}%"></i></div>` : ''}</li>`;
   }).join('');
 
-  // "now"
+  // "now" only while a stage is running
+  $('now').hidden = !(running && stage);
   if (running && stage) {
     $('now-title').textContent = stage.title;
     const p = stage.total ? 100 * stage.done / stage.total : null;
@@ -81,22 +86,14 @@ function render(d) {
     skip.dataset.stage = stage.key;
   } else {
     $('skip-btn').hidden = true;
-    $('now-title').textContent = running ? '—' : 'Nothing is running';
-    $('now-fill').style.width = '0%';
-    $('now-fill').parentElement.classList.remove('indeterminate');
-    $('now-count').textContent = '';
-    $('now-item').textContent = '';
-    $('active').innerHTML = '';
   }
 
-  // an even grid of tiles: at most 3 columns, rows filled as evenly as possible (6 -> 3×2, 4 -> 2×2)
-  const nTiles = Object.keys(d.counters || {}).length;
-  $('tiles').style.setProperty('--n', Math.max(1, Math.ceil(nTiles / Math.ceil(nTiles / 3 || 1))));
+  $('tiles').style.setProperty('--n', Math.max(1, Object.keys(d.counters || {}).length));  // counters in one row
   $('tiles').innerHTML = Object.entries(d.counters || {}).map(([k, v]) =>
     `<div class="tile"><b>${Number(v).toLocaleString('en')}</b><span title="${esc(COUNTER_NAMES[k] || k)}">${esc(COUNTER_NAMES[k] || k)}</span></div>`).join('');
 
-  // "passed" is not a reject reason (the number passed is in the "passed filters" tile), but it counts in "of N checked"
-  const { 'passed': _passed, ...reasons } = (d.tallies || {}).rejects || {};
+  // "passed" is not a rejection reason (the number that passed is in the "passed the filters" tile), but it counts in "of N checked"
+  const { passed: _passed, ...reasons } = (d.tallies || {}).rejects || {};
   bars('rejects', reasons, k => k, () => '');
   const rejects = Object.values((d.tallies || {}).rejects || {}).reduce((a, b) => a + b, 0);
   $('rejects-total').textContent = rejects ? `of ${rejects.toLocaleString('en')} checked` : '';
@@ -152,16 +149,16 @@ document.querySelectorAll('.feed-filter button').forEach(b => b.addEventListener
 
 const SKIP_KEY = 'jobhunter.skip';
 const skipBoxes = [...document.querySelectorAll('.skip-opts input')];
-try { // the "no …" checkboxes are remembered in the browser between visits
+try { // the “skip …” checkboxes are remembered in the browser between visits
   const saved = JSON.parse(localStorage.getItem(SKIP_KEY) || '[]');
   skipBoxes.forEach(c => c.checked = saved.includes(c.value));
-} catch (e) { /* storage unavailable — start with empty checkboxes */ }
+} catch (e) { /* no storage: start with empty checkboxes */ }
 skipBoxes.forEach(c => c.addEventListener('change', () => {
   try { localStorage.setItem(SKIP_KEY, JSON.stringify(skipBoxes.filter(x => x.checked).map(x => x.value))); } catch (e) { }
 }));
 
-// each button has its own fitting checkboxes (data-skips): "Mail only" takes none, "Vacancies only" — all but mail;
-// on hover over a button the checkboxes that do not fit fade out
+// each button has its own fitting checkboxes (data-skips): "Mail only" takes none, "Vacancies only" takes all except mail;
+// on hovering a button the unfitting checkboxes dim
 const allowed = b => (b.dataset.skips || '').split(' ').filter(Boolean);
 document.querySelectorAll('[data-run]').forEach(b => {
   const dim = on => skipBoxes.forEach(c => c.parentElement.classList.toggle('off', on && !allowed(b).includes(c.value)));
@@ -170,13 +167,16 @@ document.querySelectorAll('[data-run]').forEach(b => {
 });
 document.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', async () => {
   b.disabled = true;
-  const skip = skipBoxes.filter(c => c.checked && allowed(b).includes(c.value)).map(c => c.value);
+  // Today has no checkboxes: take the ones ticked on Pipeline (they are in localStorage)
+  let checked = skipBoxes.filter(c => c.checked).map(c => c.value);
+  if (!skipBoxes.length) try { checked = JSON.parse(localStorage.getItem(SKIP_KEY) || '[]'); } catch (e) { checked = []; }
+  const skip = checked.filter(v => allowed(b).includes(v));
   const r = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: b.dataset.run, skip }) });
   if (!r.ok) { alert((await r.json()).detail || 'Could not start'); b.disabled = false; }
 }));
 
-$('skip-btn').addEventListener('click', async e => {
+$('skip-btn')?.addEventListener('click', async e => {
   const b = e.currentTarget;
   b.disabled = true;
   b.textContent = 'Stopping…';
@@ -187,18 +187,33 @@ $('skip-btn').addEventListener('click', async e => {
 
 $('stop-btn').addEventListener('click', async e => {
   const b = e.currentTarget;
-  if (!confirm('Stop the whole run? What this run collected will not be saved, the reports stay from the previous run.')) return;
+  if (!confirm('Stop the whole run? What this run collected is not saved; the reports stay from the previous run.')) return;
   b.disabled = true;
   b.textContent = 'Stopping…';
   const r = await fetch('/api/runs/current/stop', { method: 'POST' });
   if (!r.ok) { alert((await r.json()).detail || 'Failed'); b.disabled = false; b.textContent = '⏹ Stop run'; }
 });
 
+// the stream broke: the server died or is restarting; a run started from the web dies with it.
+// Without this the page freezes on the last snapshot and "elapsed" keeps ticking as if the run were going.
+// EventSource reconnects by itself: the first event from the restored server clears the mark.
+function renderOffline(d) {
+  document.body.classList.remove('is-running');
+  document.body.classList.add('is-offline');
+  document.querySelectorAll('[data-run]').forEach(b => b.disabled = true);
+  $('stop-btn').hidden = true;
+  $('script').textContent = 'no connection to the server';
+  $('headline').textContent = d.status === 'running' ? 'The server is not responding, the run stopped' : 'The server is not responding';
+  $('subline').textContent = `last update ${(d.updated || '').slice(11, 19)} · start python -m web again`;
+  $('overall-eta').textContent = '';
+}
+
 const stream = new EventSource('/api/progress/stream');
-stream.addEventListener('progress', e => render(JSON.parse(e.data)));
-// between events the "elapsed" time and the seconds of active sources keep ticking
+stream.addEventListener('progress', e => { offline = false; render(JSON.parse(e.data)); });
+stream.addEventListener('error', () => { if (offline || !last) return; offline = true; render(last); });
+// "elapsed" and the seconds of active sources tick between events
 setInterval(() => {
-  if (!last || last.status !== 'running') return;
+  if (!last || last.status !== 'running' || offline) return;
   last.elapsed += 1;
   (last.active || []).forEach(a => a.seconds += 1);
   if (last.eta_total != null) last.eta_total = Math.max(0, last.eta_total - 1);

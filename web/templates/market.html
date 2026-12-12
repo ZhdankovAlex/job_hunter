@@ -1,17 +1,23 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
 {% block title %}CV vs market · job-hunter{% endblock %}
-{% set where_text = {"pdf": "in the CV", "base": "base only", "": "no"} %}
+{% set where_text = {"pdf": "in the CV", "base": "only in the base", "": "missing"} %}
 {% block content %}
-{% set lead %}A local ATS checker: the CV is compared with the fitting vacancies of the day (backend, Python, software, AI by title) —
-  not with an abstract skill list. Nothing is sent anywhere.{% endset %}
-{% call ui.page_head("CV vs market", lead=lead) %}
+{% set lead %}A local ATS checker: the CV is compared with the day's matching vacancies (backend, Python, software, AI by title),
+  not with an abstract skills list. Nothing is sent anywhere.{% endset %}
+{% call ui.page_head("CV vs market", lead=lead, ctx="ATS checker on the day's vacancies") %}
   {% if r.days %}
-  <form method="get" class="day-pick form-inline">
-    <label class="muted small" for="day">vacancies of</label>
-    <select name="day" id="day" onchange="this.form.submit()">
-      {% for d in r.days %}<option value="{{ d }}" {{ 'selected' if d == r.day }}>{{ d }}</option>{% endfor %}
+  <form method="get" class="day-pick form-inline page-actions">
+    <label class="muted small" for="cv">CV</label>
+    <select name="cv" id="cv" onchange="this.form.submit()">
+      <option value="">all base CVs</option>
+      {% for c in r.cvs %}<option value="{{ c.value }}" {{ 'selected' if c.value == r.cv }}>{{ c.label }}</option>{% endfor %}
     </select>
+    <label class="muted small" for="day">vacancies for</label>
+    <select name="day" id="day" onchange="this.form.submit()">
+      {% for d in r.days %}<option value="{{ d }}" {{ 'selected' if d == r.day }}>{{ d|ddmm }}</option>{% endfor %}
+    </select>
+    <a class="small" href="/cv#cv-base" title="Edited Profile? Rebuild the base PDFs and compare again">rebuild base CVs</a>
   </form>
   {% endif %}
 {% endcall %}
@@ -20,84 +26,124 @@
 {{ ui.empty("No data yet", "At least one run is needed: vacancy texts are saved in state/jobs/.") }}
 {% else %}
 <section class="tiles wide" style="--n: 4">
-  <div class="tile"><b>{{ r.relevant }}</b><span>fitting vacancies of {{ r.total }}</span></div>
+  <div class="tile"><b>{{ r.relevant }}</b><span>matching vacancies out of {{ r.total }}</span></div>
   <div class="tile"><b>{{ r.fit.median }}%</b><span>median CV Fit</span></div>
   <div class="tile"><b>{{ r.fit.share80 }}%</b><span>vacancies with Fit ≥ 80%</span></div>
-  <div class="tile"><b>{{ r.keywords|selectattr("in_cv", "equalto", "pdf")|list|length }} / {{ r.keywords|length }}</b><span>frequent technologies are in the CV</span></div>
+  <div class="tile"><b>{{ r.keywords|selectattr("in_cv", "equalto", "pdf")|list|length }} / {{ r.keywords|length }}</b><span>common technologies are in the CV</span></div>
 </section>
 
 {% if r.advice %}
-<section class="card advice">
+<section class="card">
   <h2>What to fix</h2>
-  <ol>{% for a in r.advice %}<li>{{ a }}</li>{% endfor %}</ol>
+  <ul class="advice">
+    {% for a in r.advice %}
+    <li>
+      <span class="tag{{ ' warn' if a.important }}">{{ "important" if a.important else "tip" }}</span>
+      {% if a.more %}<details><summary>{{ a.text }}</summary><p class="muted">{{ a.more }}</p></details>
+      {% else %}<div>{{ a.text }}</div>{% endif %}
+      <span class="muted small">{{ a.category }}</span>
+    </li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 
-<section class="grid two">
+{% macro kw(k) %}
+<div class="hbar kw {{ 'partial' if k.partial else (k.in_cv or 'none') }}" title="{{ k.count }} vacancies{% if k.partial %} · {{ k.partial }}{% endif %}">
+  <span class="hb-label">{{ k.name }}</span>
+  <span class="hb-track"><i style="width:{{ k.share }}%"></i></span>
+  <span class="hb-val">{{ k.share }}% · {{ "partly" if k.partial else where_text[k.in_cv] }}</span>
+</div>
+{% endmacro %}
+{#- two rows of two blocks: blocks in a row have equal height -#}
+<section class="cols-2">
   <div class="card">
-    <h2>Key market technologies <span class="muted small">share of vacancies where the skill is required</span></h2>
-    <div class="legend small"><span class="dot pdf"></span>in the PDF CV <span class="dot base"></span>base only
-      <span class="dot none"></span>no <span class="dot partial"></span>partly</div>
-    {% for k in r.keywords %}
-    <div class="hbar kw {{ 'partial' if k.partial else (k.in_cv or 'none') }}" title="{{ k.count }} vacancies{% if k.partial %} · {{ k.partial }}{% endif %}">
-      <span class="hb-label">{{ k.name }}</span>
-      <span class="hb-track"><i style="width:{{ k.share }}%"></i></span>
-      <span class="hb-val">{{ k.share }}% · {{ "partly" if k.partial else where_text[k.in_cv] }}</span>
-    </div>
-    {% endfor %}
+    <h2>Key market technologies</h2>
+    <p class="muted small">Share of vacancies where the skill is required.</p>
+    <div class="legend small"><span class="dot pdf"></span>in the PDF CV <span class="dot base"></span>only in the base
+      <span class="dot none"></span>missing <span class="dot partial"></span>partly</div>
+    {% for k in r.keywords[:12] %}{{ kw(k) }}{% endfor %}
+    {% if r.keywords|length > 12 %}
+    <details class="more"><summary class="small">{{ r.keywords|length - 12 }} more</summary>
+      {% for k in r.keywords[12:] %}{{ kw(k) }}{% endfor %}</details>
+    {% endif %}
   </div>
 
-  <div class="col">
-    <div class="card">
-      <h2>What the vacancies are called</h2>
-      <p class="muted small">CV headline: {{ r.headline }}</p>
-      {% for t in r.titles %}
-      <div class="hbar {{ 'pdf' if t.in_headline else 'none' }} kw">
-        <span class="hb-label">{{ t.name }}</span>
-        <span class="hb-track"><i style="width:{{ t.share }}%"></i></span>
-        <span class="hb-val">{{ t.share }}% · {{ "in the headline" if t.in_headline else "no" }}</span>
-      </div>
-      {% endfor %}
-      <h2 class="sub-h">Grade in the title</h2>
-      {% for t in r.seniority %}
-      <div class="hbar blue"><span class="hb-label">{{ t.name }}</span>
-        <span class="hb-track"><i style="width:{{ t.share }}%"></i></span><span class="hb-val">{{ t.share }}%</span></div>
-      {% endfor %}
+  <div class="card">
+    <h2>How the vacancies are titled</h2>
+    <p class="muted small">CV headline: {{ r.headline }}</p>
+    {% for t in r.titles %}
+    <div class="hbar {{ 'pdf' if t.in_headline else 'none' }} kw">
+      <span class="hb-label">{{ t.name }}</span>
+      <span class="hb-track"><i style="width:{{ t.share }}%"></i></span>
+      <span class="hb-val">{{ t.share }}% · {{ "in the headline" if t.in_headline else "missing" }}</span>
     </div>
+    {% endfor %}
+    <h2 class="sub-h">Seniority in the title</h2>
+    <div class="chips">{% for t in r.seniority %}<span class="chip">{{ t.name }} {{ t.share }}%</span>{% endfor %}</div>
+  </div>
 
-    <div class="card">
-      <h2>CV hygiene</h2>
-      {% set h = r.hygiene %}
-      <ul class="checks">
-        {% for name, pages in h.pages.items() %}
-        <li class="{{ 'ok' if pages == 1 else 'warn' }}">{{ '✔' if pages == 1 else '⚠' }} {{ name }}: {{ pages }} p.</li>
-        {% endfor %}
-        <li class="{{ 'ok' if h.with_numbers == h.bullets else 'warn' }}">{{ '✔' if h.with_numbers == h.bullets else '⚠' }}
-          bullets with numbers: {{ h.with_numbers }} of {{ h.bullets }}</li>
-        <li class="ok">• start with an action verb: {{ h.with_verb }} of {{ h.bullets }}</li>
-        <li class="{{ 'ok' if not h.long else 'warn' }}">{{ '✔' if not h.long else '⚠' }}
-          average bullet length {{ h.avg_words }} words{% if h.long %}, long ones: {{ h.long|length }}{% endif %}</li>
-        <li class="{{ 'ok' if not h.stop_words else 'warn' }}">{{ '✔' if not h.stop_words else '⚠' }}
-          cliché words{% if h.stop_words %}: {{ h.stop_words|join(", ") }}{% else %} not found{% endif %}</li>
-        <li class="{{ 'warn' if h.with_verb >= 0.8 * h.bullets else 'ok' }}">{{ '⚠' if h.with_verb >= 0.8 * h.bullets else '✔' }}
-          bullets of different forms (not all start with a verb)</li>
-        {% for job, n in h.numbers_by_job.items() %}
-        <li class="{{ 'warn' if n > 4 else 'ok' }}">{{ '⚠' if n > 4 else '✔' }} {{ job }}: bullets with numbers {{ n }}</li>
-        {% endfor %}
-        {% for name, ok in h.contacts.items() %}
-        <li class="{{ 'ok' if ok else 'warn' }}">{{ '✔' if ok else '⚠' }} {{ name }}</li>
-        {% endfor %}
+  <div class="card">
+    <h2>CV hygiene</h2>
+    {% set h = r.hygiene %}
+    {% macro mark(ok, text="") %}<span class="m {{ 'ok' if ok else 'warn' }}">{{ text }} {{ '✓' if ok else '⚠' }}</span>{% endmacro %}
+    {% set long_pdfs = h.pages.values()|select("gt", 1)|list|length %}
+    {% set missing = [] %}{% for name, ok in h.contacts.items() if not ok %}{% set _ = missing.append(name) %}{% endfor %}
+    {% set wording = [] %}
+    {% if h.stop_words %}{% set _ = wording.append("clichés: " ~ h.stop_words|length) %}{% endif %}
+    {% if h.long %}{% set _ = wording.append("long: " ~ h.long|length) %}{% endif %}
+    {% if h.with_verb >= 0.8 * h.bullets and h.bullets %}{% set _ = wording.append("all start with a verb") %}{% endif %}
+    <div class="list">
+      <div class="li">PDF length
+        {% if not h.pages %}{{ mark(false, "PDF not found") }}
+        {% elif long_pdfs %}{{ mark(false, "longer than a page: " ~ long_pdfs ~ " of " ~ h.pages|length) }}
+        {% else %}{{ mark(true, "1 page") }}{% endif %}</div>
+      <div class="li">Bullets with numbers {{ mark(h.with_numbers == h.bullets, h.with_numbers ~ " of " ~ h.bullets) }}</div>
+      <div class="li">Contacts and location {{ mark(not missing, "missing: " ~ missing|join(", ") if missing else "") }}</div>
+      <div class="li">Wording {{ mark(not wording, wording|join(" · ")) }}</div>
+    </div>
+    <details><summary class="small">Details</summary>
+      <ul class="small">
+        {% for name, pages in h.pages.items() %}<li>{{ name }}: {{ pages }} p.</li>{% endfor %}
+        <li>start with an action verb: {{ h.with_verb }} of {{ h.bullets }}</li>
+        <li>average bullet length: {{ h.avg_words }} words</li>
+        {% if h.stop_words %}<li>cliché words: {{ h.stop_words|join(", ") }}</li>{% endif %}
+        {% for job, n in h.numbers_by_job.items() %}<li class="{{ 'warn' if n > 4 }}">{{ job }}: bullets with numbers {{ n }}</li>{% endfor %}
+        {% for name, ok in h.contacts.items() %}<li class="{{ 'warn' if not ok }}">{{ name }}: {{ "present" if ok else "missing" }}</li>{% endfor %}
       </ul>
       {% if h.no_numbers %}
-      <details><summary class="small">Bullets without numbers</summary>
-        <ul class="small">{% for b in h.no_numbers %}<li>{{ b }}</li>{% endfor %}</ul></details>
+      <h3 class="small">Bullets without numbers</h3>
+      <ul class="small">{% for b in h.no_numbers %}<li>{{ b }}</li>{% endfor %}</ul>
       {% endif %}
       {% if h.long %}
-      <details><summary class="small">Long bullets</summary>
-        <ul class="small">{% for b in h.long %}<li>{{ b }}</li>{% endfor %}</ul></details>
+      <h3 class="small">Long bullets</h3>
+      <ul class="small">{% for b in h.long %}<li>{{ b }}</li>{% endfor %}</ul>
       {% endif %}
-    </div>
+    </details>
+  </div>
+
+  <form class="card form" id="li-form">
+    <h2>LinkedIn profile</h2>
+    <p class="muted small">The same check on your profile text.</p>
+    <label class="li-text">Headline and About
+      <textarea name="text" rows="5" maxlength="20000" required
+        placeholder="Copy from your profile: the first line is the headline, then About. LinkedIn itself is not read."></textarea>
+    </label>
+    {% call ui.form_actions("li-status") %}
+      <button class="primary" type="submit">Compare with market</button>
+    {% endcall %}
+  </form>
+</section>
+
+<section class="card" id="li-result" hidden>
+  <h2>What the profile shows</h2>
+  <p class="muted small" id="li-headline"></p>
+  <div id="li-missing"></div>
+  <div class="cols-2">
+    <div><h2 class="sub-h">Role titles in the headline</h2><div id="li-titles"></div></div>
+    <div><h2 class="sub-h">Market technologies in the text</h2><div id="li-keywords"></div></div>
   </div>
 </section>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="/static/market.js?v={{ v }}"></script>{% endblock %}

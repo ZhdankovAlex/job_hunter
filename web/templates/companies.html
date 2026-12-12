@@ -3,27 +3,30 @@
 {% block title %}Companies · job-hunter{% endblock %}
 {% macro q(ind=industry, emp=empty) %}?industry={{ ind }}{{ '' if emp else '&empty=0' }}{% endmacro %}
 {% block content %}
-{% set lead %}All archive days ({{ d.vacancies }} vacancies without repeats) and your own companies
-  (<code>[industry_companies]</code> in settings.toml, the 4th field of companies.txt). The industry comes from those lists
-  or from the company's vacancies. Companies without vacancies — search by hand: the website, chats, HR.{% endset %}
-{{ ui.page_head("Companies", rows|length, lead) }}
+{% set lead %}Every archived day ({{ d.vacancies }} unique vacancies) and the known companies (dictionary in jobhunter/industry.py, markup in companies.txt).
+  The industry comes from the dictionary / markup or from the company's vacancies. Companies without vacancies: look for them by hand (site, Telegram chats, HR).{% endset %}
+{{ ui.page_head("Companies", lead=lead, ctx=rows|length|plural("company", "companies") ~ " · " ~ d.vacancies|plural("vacancy", "vacancies") ~ " · " ~ d.market|length|plural("industry", "industries")) }}
+{% if refreshing %}
+<p class="stale-note" role="status">⏳ The summary is recalculated after a run; the previous numbers are shown for now.
+  The page updates itself.</p>
+<script>setTimeout(() => location.reload(), 15000);</script>
+{% endif %}
 
 {% set by_ind = {} %}{% for m in d.market %}{% set _ = by_ind.update({m.industry: m}) %}{% endfor %}
 {% set inds = d.market|map(attribute='industry')|list %}
 {% set inds = inds + (d.counts.keys()|reject('in', inds)|list) %}
 <section class="card">
-  <p class="muted small card-note">Click an industry to filter the list below. Vacancies without repeats by company and title ·
-    remote — among vacancies with a known format · salary — median of the range middle, EUR/month</p>
+  <p class="muted small card-note">Click an industry to filter the list below. Vacancies are unique by company and title · remote is among vacancies with a known format · salary is the median of range midpoints, €/month</p>
   <div class="table-wrap">
   <table class="data industries">
-    <thead><tr><th>Industry</th><th class="num">Companies</th><th class="num">Vacancies</th><th class="num">Remote</th><th>Salary</th><th>Most asked for</th></tr></thead>
+    <thead><tr><th>Industry</th><th class="num">Companies</th><th class="num">Vacancies</th><th class="num">Remote</th><th>Salary</th><th>Most requested</th></tr></thead>
     <tbody>
-      {% for ind in inds if d.counts[ind] or by_ind.get(ind) %}{% set m = by_ind.get(ind) %}
+      {% for ind in inds if d.counts[ind].all or by_ind.get(ind) %}{% set m = by_ind.get(ind) %}{% set c = d.counts[ind] %}
       <tr class="{{ 'on' if ind == industry }}" onclick="location.href='{{ q(ind=ind) }}'"><td><a href="{{ q(ind=ind) }}">{{ d.labels.get(ind, ind) }}</a></td>
-        <td class="num">{{ d.counts[ind] }}</td>
+        <td class="num">{{ c.all }}</td>
         <td class="num">{{ m.vacancies if m else 0 }}</td>
         <td class="num">{{ m.remote_share ~ '%' if m and m.remote_share is not none else '—' }}</td>
-        <td class="small">{% if m and m.salary_median %}€{{ '{:,}'.format(m.salary_median|int) }} <span class="muted">({{ m.salaries }})</span>{% else %}<span class="muted">few ranges ({{ m.salaries if m else 0 }})</span>{% endif %}</td>
+        <td class="small">{% if m and m.salary_median %}€{{ '{:,}'.format(m.salary_median|int).replace(',', ' ') }} <span class="muted">({{ m.salaries }})</span>{% else %}<span class="muted">few salary ranges ({{ m.salaries if m else 0 }})</span>{% endif %}</td>
         <td class="small">{% if m %}{% for s in m.skills %}{{ s.name }} <span class="muted">{{ s.share }}%</span>{{ ", " if not loop.last }}{% endfor %}{% endif %}</td></tr>
       {% endfor %}
       <tr class="{{ 'on' if not industry }}" onclick="location.href='{{ q(ind='') }}'"><td colspan="6"><a href="{{ q(ind='') }}">all industries</a></td></tr>
@@ -33,27 +36,27 @@
 </section>
 
 <div class="chips">
-  <a class="chip {{ 'on' if not empty }}" href="{{ q(emp=not empty) }}">with vacancies only</a>
+  <a class="chip {{ 'on' if not empty }}" href="{{ q(emp=not empty) }}">only with vacancies</a>
 </div>
 
 <section class="card">
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>Company</th><th>Industry</th><th>Vacancies</th><th>Last</th><th>Application</th><th></th></tr></thead>
+    <thead><tr><th>Company</th><th>Industry</th><th>Vacancies</th><th>Latest</th><th>Application</th><th></th></tr></thead>
     <tbody>
       {% for c in rows %}
       <tr><td><b>{{ c.name }}</b></td>
         <td class="small">{% for i in c.industries %}{{ d.labels.get(i, i) }}{{ ", " if not loop.last }}{% endfor %}
-          <span class="muted">· {{ 'from the list' if c.by == 'list' else 'by vacancies' }}</span></td>
+          <span class="muted">· {{ c.by }}</span></td>
         <td>{% if c.vacancies %}<details><summary>{{ c.vacancies }}</summary>
           <ul class="small">{% for j in c.jobs %}<li>{% if j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}
-            <span class="muted">{{ j.day }}</span></li>{% endfor %}</ul></details>
-          {% else %}<span class="muted">0 — search by hand</span>{% endif %}</td>
-        <td class="small muted">{{ c.last }}</td>
-        <td class="small">{{ c.status }}</td>
-        <td class="small">{% if c.board %}<a href="{{ c.board }}" target="_blank" rel="noopener">board ↗</a>{% endif %}</td></tr>
+            <span class="muted">{{ j.day|ddmm }}</span></li>{% endfor %}</ul></details>
+          {% else %}<span class="muted">0 — look by hand</span>{% endif %}</td>
+        <td class="small muted nowrap"{% if c.last %} title="{{ c.last }}"{% endif %}>{{ c.last|ddmm }}</td>
+        <td class="small">{{ c.status|status_pill }}</td>
+        <td class="small nowrap">{% if c.board %}<a href="{{ c.board }}" target="_blank" rel="noopener">board ↗</a> · {% endif %}<a href="/search?edit={{ c.name|urlencode }}#companies" title="score, industries, brands, “staffing” flag: in Search settings">edit</a></td></tr>
       {% else %}
-      <tr><td colspan="6">{{ ui.empty("No companies match the filter", 'Untick "with vacancies only" or pick another industry.') }}</td></tr>
+      <tr><td colspan="6">{{ ui.empty("No companies match the filter", "Clear “only with vacancies” or pick another industry.") }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

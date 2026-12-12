@@ -16,8 +16,9 @@ TOKENS_CSS = (config.ROOT / "web" / "static" / "tokens.css").read_text(encoding=
 # same origin and reads it before rendering, and the storage event switches it together with the UI; a page opened from
 # disk (file:) follows the system. Goes into <head> of every page in reports/
 THEME_JS = (
-    "<script>(function(){if(location.protocol==='file:')return;var r=document.documentElement;"
-    "function a(t){if(t==='light'||t==='dark')r.dataset.theme=t;else delete r.dataset.theme;}"
+    "<script>(function(){var r=document.documentElement;"
+    "if(location.protocol==='file:'){r.dataset.theme='system';return;}"
+    "function a(t){if(t==='light'||t==='system')r.dataset.theme=t;else delete r.dataset.theme;}"
     "try{a(localStorage.getItem('theme'));}catch(e){}"
     "addEventListener('storage',function(e){if(e.key==='theme'||e.key===null)a(e.newValue);});})();</script>"
 )

@@ -1,92 +1,92 @@
 {% extends "base.html" %}
+{% import "_ui.html" as ui %}
 {% block title %}Pipeline · job-hunter{% endblock %}
 {% block content %}
-<section class="hero card">
-  <div class="hero-head">
-    <div>
-      <div class="eyebrow" id="script">—</div>
-      <h1 id="headline">Loading the state…</h1>
-      <div class="muted" id="subline"></div>
-    </div>
-    <div class="actions-col">
-      <div class="actions">
-        <button class="primary" data-run="all" data-skips="mail telegram freehire aggregators" title="Like run_daily.bat: mail first, then vacancies">▶ Start run</button>
-        <button data-run="main" data-skips="telegram freehire aggregators" title="The &quot;no mail&quot; checkbox does not apply here">Vacancies only</button>
-        <button data-run="applications" data-skips="" title="The &quot;no …&quot; checkboxes do not apply here">Mail only</button>
-        <button class="danger" id="stop-btn" hidden title="End the whole run, including the next scripts in the queue. What this run collected will not be saved">⏹ Stop run</button>
-      </div>
-      <div class="skip-opts" title="Turn stages off in advance. Only the ones that fit the button apply: for &quot;Vacancies only&quot; — all but mail; for &quot;Mail only&quot; — none">
-        <span class="muted small">no:</span>
-        <label><input type="checkbox" value="mail"> mail</label>
-        <label><input type="checkbox" value="telegram"> Telegram</label>
-        <label><input type="checkbox" value="freehire"> freehire</label>
-        <label><input type="checkbox" value="aggregators"> aggregators</label>
-      </div>
-    </div>
+{% set lead %}The run in real time: script stages, what is being processed now, the event feed and per-source totals.
+  What to download and how to score vacancies is set in Search settings.{% endset %}
+{% set last_run %}<span id="last-run">{{ "last run " ~ (started[:16]|replace("T", " ")|ddmm) if started else "no runs yet" }}</span>{% endset %}
+{% call ui.page_head("Pipeline", lead=lead, ctx=last_run) %}
+  <span class="page-actions">
+    <a class="btn ghost" href="/search" title="What to download and how to score vacancies: skills, companies, filters">Search settings</a>
+    <button data-run="applications" data-skips="" title="The “skip …” checkboxes do not apply here">Mail only</button>
+    <button data-run="main" data-skips="telegram freehire aggregators" title="The “skip mail” checkbox does not apply here">Vacancies only</button>
+    {{ ui.run_extras() }}
+    <button class="danger" id="stop-btn" hidden title="Stop the whole run, including the next scripts in the queue. What this run collected is not saved">⏹ Stop run</button>
+    <button class="primary" data-run="all" data-skips="mail telegram freehire aggregators" title="Like run_daily.bat: mail first, then vacancies">▶ Start run</button>
+  </span>
+{% endcall %}
+{% include "_run_hero.html" %}
+
+<ol class="stages" id="stages" aria-label="Stages"></ol>
+
+<section class="card" id="now" hidden>
+  <div class="card-head"><h2>Now</h2>
+    <button class="sm skip-btn" id="skip-btn" hidden title="Stop the stage: what was collected so far moves on">⏭ Skip stage</button>
   </div>
-  <div class="overall">
-    <div class="overall-bar"><i id="overall-fill"></i></div>
-    <div class="overall-meta"><span id="overall-pct"></span><span id="overall-eta"></span></div>
-  </div>
+  <div class="now-title" id="now-title">—</div>
+  <div class="big-bar"><i id="now-fill"></i><span id="now-count"></span></div>
+  <div class="now-item" id="now-item"></div>
+  <div class="chips" id="active"></div>
 </section>
 
-<section class="grid pipe">
-  <div class="card stages-card">
-    <h2>Stages</h2>
-    <ol class="stages" id="stages"></ol>
-  </div>
+<div class="tiles wide" id="tiles"></div>
 
-  <div class="col">
-    <div class="card now">
-      <div class="card-head"><h2>Now</h2>
-        <button class="sm skip-btn" id="skip-btn" hidden title="Stop the stage: what was collected so far goes on">⏭ Skip stage</button>
-      </div>
-      <div class="now-title" id="now-title">—</div>
-      <div class="big-bar"><i id="now-fill"></i><span id="now-count"></span></div>
-      <div class="now-item" id="now-item"></div>
-      <div class="chips" id="active"></div>
-    </div>
+<nav class="pf-tabs">
+  <button type="button" data-tab="log">Feed</button>
+  <button type="button" data-tab="src">Where vacancies come from</button>
+  <button type="button" data-tab="drop">What is dropped</button>
+</nav>
 
-    <div class="tiles" id="tiles"></div>
-
-    <div class="card">
-      <h2>What we reject <span class="count" id="rejects-total"></span></h2>
-      <div class="hbars" id="rejects"></div>
-    </div>
-
-    <div class="card grow">
-      <h2>Where vacancies come from</h2>
-      <div class="hbars" id="kinds"></div>
-    </div>
-  </div>
-
-  <div class="card feed-card">
-    <h2>Feed</h2>
+<div class="fill" data-pane="log">
+  <section class="card feed-card">
     <div class="feed-filter">
       <button class="on" data-kind="all">all</button>
       <button data-kind="found">found</button>
-      <button data-kind="reject">rejected</button>
+      <button data-kind="reject">dropped</button>
       <button data-kind="source">sources</button>
     </div>
-    <div class="feed-wrap"><ul class="feed" id="feed"></ul></div>
+    <div class="feed-wrap"><ul class="feed" id="feed"><li class="muted small">no events yet</li></ul></div>
     <div class="errors-box" id="errors-box" hidden>
       <details class="err-group" data-group="action" open>
         <summary>🛠 Needs action <span class="muted small" data-count></span></summary>
-        <p class="muted small">a board is gone or not found, cut by a limit, a file is not set — look at it yourself</p>
+        <p class="muted small">a board vanished or was not found, cut by a limit, a file is not set: check by hand</p>
         <ul class="errors"></ul>
       </details>
       <details class="err-group" data-group="code">
         <summary>🐞 Code problems <span class="muted small" data-count></span></summary>
-        <p class="muted small">a response format changed, exceptions — fix in code</p>
+        <p class="muted small">the response format changed, exceptions: fix in the code</p>
         <ul class="errors"></ul>
       </details>
       <details class="err-group" data-group="site">
         <summary>🌐 Site failures <span class="muted small" data-count></span></summary>
-        <p class="muted small">robots.txt unavailable, HTTP 4xx/5xx, SSL, timeouts — usually pass by themselves</p>
+        <p class="muted small">robots.txt unavailable, HTTP 4xx/5xx, SSL, timeouts: usually passes by itself</p>
         <ul class="errors"></ul>
       </details>
     </div>
-  </div>
-</section>
+  </section>
+</div>
+
+<div data-pane="src" hidden>
+  <section class="card narrow">
+    <div class="hbars" id="kinds"><div class="muted small">appears during a run</div></div>
+  </section>
+</div>
+
+<div data-pane="drop" hidden>
+  <section class="card narrow">
+    <div class="card-note muted small" id="rejects-total"></div>
+    <div class="hbars" id="rejects"><div class="muted small">appears during a run</div></div>
+  </section>
+</div>
 {% endblock %}
-{% block scripts %}<script src="/static/pipeline.js?v={{ v }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/pipeline.js?v={{ v }}"></script>
+<script>
+const tabs = [...document.querySelectorAll('.pf-tabs button')];
+function showTab(name) {
+  document.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== name; });
+  tabs.forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  history.replaceState(null, '', '#' + name);
+}
+tabs.forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+showTab(tabs.some(b => b.dataset.tab === location.hash.slice(1)) ? location.hash.slice(1) : 'log');
+</script>{% endblock %}

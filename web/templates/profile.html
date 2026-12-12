@@ -2,31 +2,35 @@
 {% import "_ui.html" as ui %}
 {% block title %}Profile · job-hunter{% endblock %}
 {% block content %}
-{% set lead %}CV base — <code>cv/{{ p.file }}</code>{% if p.file != "base.toml" %} (an example: the first save creates <code>cv/base.toml</code>){% endif %}.
-  Visible in the next CV, cover letter and interview prep.{% endset %}
-{% call ui.page_head("Profile", lead=lead) %}
+{% set lead %}The CV base is <code>cv/{{ p.file }}</code>{% if p.file != "base.toml" %} (an example: the first save creates <code>cv/base.toml</code>){% endif %}.
+  Shows in the next CV, letter and prep you build.{% endset %}
+{% call ui.page_head("Profile", lead=lead, ctx="CV base · cv/" ~ p.file) %}
   <nav class="pf-tabs">
     <button type="button" data-tab="head">Header</button>
     <button type="button" data-tab="summary">Summary <span class="pf-count">{{ summary.achievements|length }}</span></button>
-    <button type="button" data-tab="exp">Experience <span class="pf-count">{{ experience.jobs|length }}</span></button>
+    <button type="button" data-tab="exp">Experience <span class="pf-count">{{ experience.jobs|length + projects.projects|length }}</span></button>
+    <button type="button" data-tab="skills">Skills <span class="pf-count">{{ skills.groups|length }}</span></button>
     <button type="button" data-tab="edu">Education</button>
   </nav>
-  <div class="page-actions pf-save">  <!-- one Save for the open tab: profile.js shows the pair with its data-for -->
+  <div class="page-actions pf-save">  <!-- one "Save" per open tab: profile.js shows the pair whose data-for matches -->
     <span class="status" id="profile-status" data-for="head"></span><button class="primary" type="submit" form="profile-form" data-for="head">Save</button>
     <span class="status" id="summary-status" data-for="summary"></span><button class="primary" type="submit" form="summary-form" data-for="summary">Save</button>
     <span class="status" id="experience-status" data-for="exp"></span><button class="primary" type="submit" form="experience-form" data-for="exp">Save</button>
+    <span class="status" id="skills-status" data-for="skills"></span><button class="primary" type="submit" form="skills-form" data-for="skills">Save</button>
     <span class="status" id="other-status" data-for="edu"></span><button class="primary" type="submit" form="other-form" data-for="edu">Save</button>
   </div>
 {% endcall %}
 
-<section data-pane="head" hidden>
+<section class="narrow" data-pane="head" hidden>
 <form class="card form" id="profile-form">
-  <p class="muted small">The header of every CV: name, contacts in one line separated by " · ", and links.</p>
-  <label>Name <input name="name" required value="{{ p.name }}" placeholder="JANE DOE"></label>
-  <div class="row3">
+  <p class="muted small">The header of every CV: the name and the role under it, contacts in one line separated by “ · ”, and links.</p>
+  <div class="row2">
+    <label>Name <input name="name" required value="{{ p.name }}" placeholder="JANE DOE"></label>
+    <label title="The part of the headline before “|” ([headline] in the base); technologies after the bar stay. In a CV for a vacancy it adapts to the vacancy title">Role
+      <input name="role" value="{{ p.role }}" pattern="[^\|]*" placeholder="Senior Backend Engineer"></label>
     <label>Email <input name="email" type="email" value="{{ p.email }}" placeholder="jane@example.com"></label>
+    <label>City / time zone <input name="location" value="{{ p.location }}" placeholder="Lisbon, Portugal · WET"></label>
     <label>Phone <input name="phone" type="tel" value="{{ p.phone }}" placeholder="+000 00 000 0000"></label>
-    <label>City / time zone <input name="location" value="{{ p.location }}" placeholder="Springfield · CET"></label>
   </div>
   <div class="muted small">An empty field removes that part from the contacts line.</div>
   <h3 class="pf-h">Links</h3>
@@ -44,13 +48,13 @@
 </form>
 </section>
 
-<section data-pane="summary" hidden>
+<section class="narrow" data-pane="summary" hidden>
 <form class="card form" id="summary-form">
-  <p class="muted small">Summary = intro + up to <b id="max-label"></b> achievements that fit the vacancy best + closing.
-      📌 — in every version of the CV.</p>
+  <p class="muted small">Summary = intro + up to <b id="max-label"></b> achievements closest to the vacancy + a closing phrase.
+      📌 means it is in every CV version.</p>
   <label>Intro <textarea name="intro" rows="2"></textarea></label>
   <div class="pf-row-fields">
-    <label class="grow">Closing <input name="closing"></label>
+    <label class="grow">Closing phrase <input name="closing"></label>
     <label>Max achievements <input name="max_achievements" type="number" min="1" max="10"></label>
   </div>
   <h3 class="pf-h">Achievements</h3>
@@ -59,33 +63,47 @@
 </form>
 </section>
 
-<section data-pane="exp" hidden>
+<section class="narrow" data-pane="exp" hidden>
 <form class="form" id="experience-form">
-  <p class="muted small">Workplaces top to bottom, as in the CV. Bullets are picked for the vacancy, 📌 — always there.</p>
+  <p class="muted small">Jobs top to bottom, as in the CV. Bullets are picked to fit the vacancy; 📌 means always included.</p>
   <div class="pf-jobs" id="jobs"></div>
-  <div><button type="button" id="add-job">＋ Workplace</button></div>
+  <div><button type="button" id="add-job">＋ Job</button></div>
+  <h3 class="pf-h">Projects</h3>
+  <p class="muted small">Side projects and open source. A project goes into the CV only for vacancies on its topics:
+    for example, a project with the scraping topic goes to vacancies about site scraping and job boards, and is absent from the other CVs.</p>
+  <div class="pf-jobs" id="projects"></div>
+  <div><button type="button" id="add-project">＋ Project</button></div>
 </form>
 </section>
 
-<section data-pane="edu" hidden>
+<section class="narrow" data-pane="skills" hidden>
+<form class="form" id="skills-form">
+  <p class="muted small">The CV's Skills section: groups top to bottom. A CV for a vacancy gets the skills the vacancy mentions
+    and those marked “always”. Weights for scoring vacancies are separate, in Search settings.</p>
+  <div class="pf-jobs" id="skill-groups"></div>
+  <div><button type="button" id="add-group">＋ Group</button></div>
+</form>
+</section>
+
+<section class="narrow" data-pane="edu" hidden>
 <form class="card form" id="other-form">
   <p class="muted small">The bottom sections of every CV: Education, Languages and Publications.</p>
   <h3 class="pf-h">Education</h3>
   <div class="row3">
     <label>Degree <input name="degree" value="{{ other.education.degree }}" placeholder="B.Sc. in Computer Science"></label>
-    <label>University <input name="school" value="{{ other.education.school }}" placeholder="Example University"></label>
+    <label>School <input name="school" value="{{ other.education.school }}" placeholder="Example University"></label>
     <label>Years <input name="years" value="{{ other.education.years }}" placeholder="2016 – 2020"></label>
   </div>
   <label>Thesis
     <input name="thesis_ai" value="{{ other.education.thesis_ai }}" placeholder="Thesis: …"></label>
   <h3 class="pf-h">Languages</h3>
-  <input name="languages" value="{{ other.languages }}" placeholder="English — C1 · German — B2">
+  <input name="languages" value="{{ other.languages }}" placeholder="English — C1 · Russian — native">
   <h3 class="pf-h">Publications</h3>
-  <textarea name="publications" rows="2" placeholder="empty — no Publications section in the CV">{{ other.publications }}</textarea>
+  <textarea name="publications" rows="2" placeholder="empty: the CV has no Publications section">{{ other.publications }}</textarea>
 </form>
 </section>
 
-<script id="cv-data" type="application/json">{{ {"summary": summary, "experience": experience, "other": other}|tojson }}</script>
+<script id="cv-data" type="application/json">{{ {"summary": summary, "experience": experience, "projects": projects, "skills": skills, "other": other}|tojson }}</script>
 {% endblock %}
 {% block scripts %}
 <script src="/static/profile.js?v={{ v }}"></script>

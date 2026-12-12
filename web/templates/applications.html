@@ -3,58 +3,55 @@
 {% block title %}Applications · job-hunter{% endblock %}
 {% block main_class %}full{% endblock %}
 {% block content %}
-<div class="toolbar">
+{% set lead %}A company's status comes from your mail thread (read-only, nothing is sent) and your own events from
+applications_manual.toml (Telegram, LinkedIn, calls). No reply for over {{ timeout }} days counts as a silent rejection.
+Click a row for the company card: timeline, letters, files.{% endset %}
+{% call ui.page_head("Applications", nav_counts.apps_total|plural("company", "companies") if nav_counts.apps_total is defined else "", lead=lead) %}
+  <input type="search" id="apps-q" class="head-search" placeholder="Company or role…" aria-label="Search applications"{{ ' hidden' if not exists }}>
   <div class="page-actions">
     <button id="toggle-form">＋ Event</button>
-    <button data-run="applications" class="primary">↻ Update mail</button>
+    <button data-run="applications">↻ Refresh mail</button>
+    <button id="add-applied" class="primary">＋ Add application</button>
   </div>
-</div>
+{% endcall %}
 <form class="event-form" id="event-form" {{ '' if prefill.company or prefill.url else 'hidden' }}>
+  <b class="event-mode" id="event-mode" hidden>Editing event</b>
   <input name="company" list="companies" placeholder="Company" required value="{{ prefill.company }}">
   <datalist id="companies">{% for c in companies %}<option value="{{ c }}">{% endfor %}</datalist>
   <select name="kind">
     {% for k, label in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == (prefill.kind or 'applied') }}>{{ label }}</option>{% endfor %}
   </select>
-  <input name="note" placeholder="What happened" value="{{ ('Applied: ' ~ prefill.title) if prefill.title else '' }}" class="grow">
-  <input name="url" placeholder="Link to the vacancy (optional)" value="{{ prefill.url }}" class="grow">
-  <input name="source" placeholder="Where: site, LinkedIn, Telegram…">
-  <input name="date" type="datetime-local" title="now by default">
-  {% call ui.form_actions("event-status") %}<button class="primary" type="submit">Save</button>{% endcall %}
+  <input name="title" placeholder="Position" value="{{ prefill.title }}" title="one company can have several vacancies">
+  <input name="note" placeholder="What happened" value="{{ 'Vacancy link' if prefill.kind == 'other' and prefill.url else 'Applied' if prefill.title else '' }}" class="grow">
+  <input name="url" placeholder="Vacancy link (optional)" value="{{ prefill.url }}" class="grow">
+  <input name="source" placeholder="Source: site, LinkedIn, Telegram…">
+  <input name="date" type="datetime-local" title="defaults to now">
+  {% call ui.form_actions("event-status") %}
+    <button type="button" id="event-delete" class="danger" hidden>Delete</button>
+    <button type="button" id="event-cancel" title="close the form (Esc)">Cancel</button>
+    <button class="primary" type="submit">Save</button>
+  {% endcall %}
 </form>
+<form class="event-form cal-form" id="cal-form" hidden>
+  <b>📅 To Google Calendar</b>
+  <input name="summary" class="grow" maxlength="300" title="event title in the calendar" required>
+  <select name="minutes" title="duration">
+    {% for m in [15, 30, 45, 60, 90, 120] %}<option value="{{ m }}" {{ 'selected' if m == 60 }}>{{ m }} min</option>{% endfor %}
+  </select>
+  <span class="cal-when" id="cal-when"></span>
+  <span class="small muted cal-desc" id="cal-desc"></span>
+  {% call ui.form_actions("cal-status") %}
+    <a id="cal-template" target="_blank" rel="noopener" class="small" title="without calendar access: opens Google Calendar, press Save yourself">open template</a>
+    <button type="button" id="cal-connect" hidden>Connect calendar</button>
+    <button type="button" id="cal-cancel">Cancel</button>
+    <button class="primary" type="submit" id="cal-create">Create in calendar</button>
+  {% endcall %}
+</form>
+<div class="upcoming" id="upcoming" hidden></div>
 {% if exists %}
 <iframe class="viewer" id="viewer" src="/files/reports/applications.html" title="Applications"></iframe>
 {% else %}
-<div class="page">{{ ui.empty("There is no applications page yet", 'Click "Update mail" — it is built from the mail and the manual events.') }}</div>
+<div class="page">{{ ui.empty("No applications page yet", "Press “Refresh mail”: it is built from your letters and manual events.") }}</div>
 {% endif %}
 {% endblock %}
-{% block scripts %}
-<script>
-const form = document.getElementById('event-form');
-document.getElementById('toggle-form').addEventListener('click', () => { form.hidden = !form.hidden; });
-form.addEventListener('submit', async e => {
-  e.preventDefault();
-  const status = document.getElementById('event-status');
-  const body = { company: form.company.value.trim(), kind: form.kind.value, note: form.note.value,
-    url: form.url.value.trim(), source: form.source.value.trim(), date: form.date.value || null };
-  const r = await fetch('/api/applications/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const d = await r.json();
-  if (!r.ok) { status.textContent = '⚠️ ' + (typeof d.detail === 'string' ? d.detail : 'check the fields'); return; }
-  status.textContent = `✔ saved: ${d.company}, ${form.kind.selectedOptions[0].text.toLowerCase()}`;
-  form.note.value = ''; form.url.value = '';
-  const viewer = document.getElementById('viewer');
-  if (viewer) viewer.src = viewer.src.split('?')[0] + '?t=' + Date.now(); else location.reload();
-});
-document.querySelector('[data-run]').addEventListener('click', async e => {
-  const b = e.currentTarget;
-  b.disabled = true;
-  b.textContent = 'Reading mail…';
-  const r = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: 'applications' }) });
-  if (!r.ok) { alert((await r.json()).detail); b.disabled = false; b.textContent = '↻ Update mail'; return; }
-  const timer = setInterval(async () => {
-    const d = await (await fetch('/api/progress')).json();
-    if (d && !d.busy) { clearInterval(timer); location.reload(); }
-  }, 2000);
-});
-</script>
-{% endblock %}
+{% block scripts %}<script src="/static/applications.js?v={{ v }}"></script>{% endblock %}

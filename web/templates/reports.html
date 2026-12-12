@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% import "_icons.html" as ic %}
 {% block title %}Reports · job-hunter{% endblock %}
 {% block main_class %}split{% endblock %}
 {% block content %}
@@ -12,7 +13,7 @@
     {% for r in reports %}
     <li class="{{ 'on' if r.file == current }}">
       <a href="/reports?file={{ r.file }}">
-        <b>{{ r.date }}</b>
+        <b>{{ r.date|ddmm }}</b>
         <span class="muted small">built {{ r.built }} · {{ r.size_kb }} KB</span>
       </a>
       <span class="links small">
@@ -24,25 +25,40 @@
   </ul>
 </aside>
 <div class="split-main">
-  <div class="toolbar">
+  <div class="toolbar thin">
     <button class="side-toggle" id="side-toggle" type="button" title="Hide / show the report list">
-      <span class="nav-ic" aria-hidden="true">«</span><span>Report list</span></button>
+      {{ ic.icon("collapse") }}<span>Report list</span></button>
     <span class="muted small">{{ current or '' }}</span>
-    {% if current %}<div class="page-actions"><a class="btn" href="/files/reports/{{ current }}" target="_blank">↗ Open in a new tab</a></div>{% endif %}
+    {% if current %}<a class="btn sm ghost" href="/files/reports/{{ current }}" target="_blank" title="Open the report in a new tab">↗ New tab</a>{% endif %}
   </div>
   {% if current %}
-  <iframe class="viewer" src="/files/reports/{{ current }}" title="Report {{ current }}"></iframe>
+  <iframe class="viewer" src="/files/reports/{{ current }}"{% if mode %} data-mode="{{ mode }}"{% endif %} title="Report {{ current }}"></iframe>
   {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-// the report list on the left hides with a button; the choice is remembered in the browser
+// the report list on the left hides with a button; the choice is remembered. Hidden by default when a report is open:
+// with it the report table has ~450 px left, so "Format" is cut off and "When" is not visible
 const split = document.querySelector('main.split');
-try { if (localStorage.getItem('reports-side-off') === '1') split.classList.add('side-off'); } catch (e) {}
+let sideOff = !!document.querySelector('.viewer');
+try { const saved = localStorage.getItem('reports-side-off'); if (saved !== null) sideOff = saved === '1'; } catch (e) {}
+if (sideOff) split.classList.add('side-off');
 document.getElementById('side-toggle').addEventListener('click', () => {
   const off = split.classList.toggle('side-off');
   try { localStorage.setItem('reports-side-off', off ? '1' : '0'); } catch (e) {}
+});
+// focus goes into the report: ↑/↓ over vacancies work at once, no click on the frame needed
+const viewer = document.querySelector('.viewer');
+// ?mode=new — the "Show" mode in the report ("New"): set it if the report has that option
+if (viewer) viewer.addEventListener('load', () => {
+  try {
+    const sel = viewer.contentDocument.getElementById('mode'), want = viewer.dataset.mode;
+    if (sel && want && [...sel.options].some(o => o.value === want)) {
+      sel.value = want; sel.dispatchEvent(new Event('input'));
+    }
+    viewer.contentWindow.focus();
+  } catch (e) {}
 });
 </script>
 {% endblock %}
