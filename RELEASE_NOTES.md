@@ -4,6 +4,13 @@ Built from the git history automatically after a push to main (`python -m jobhun
 
 ## 2026-12-12
 
+### Docs: step-by-step Google Calendar connection (#51)
+
+- docs/applications.md: "Connecting Gmail and Google Calendar" now has a step for the "Connect calendar" button, where the token goes, common errors (409 without gmail_client.json, Calendar API not enabled, "app not verified") and how to disconnect. Before, the calendar got one line in step 2
+- README links to that section; configuration.md names both pages with the button
+
+<sub>89bf89e</sub>
+
 ### Build(deps): bump the python group and recompile the lock (#50)
 
 Takes the versions from #48 and recompiles requirements-lock.txt, which Dependabot left unchanged.
