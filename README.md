@@ -136,7 +136,8 @@ A quick first run on a few companies, without the slower sources:
 
 The main report is `reports/latest.html`. Mail needs `gmail_client.json` — a Google OAuth client of type
 "Desktop app" (see [docs/applications.md](docs/applications.md)); everything else works without it. The same client
-connects Google Calendar (scope `calendar.events`, enable the Calendar API) with a button on "Applications".
+connects Google Calendar: enable the Calendar API, then press "Connect calendar" on the "Calendar" page (step by
+step in [docs/applications.md](docs/applications.md#connecting-gmail-and-google-calendar)).
 Daily runs via Task Scheduler / cron or Docker: [docs/pipeline.md](docs/pipeline.md),
 [docs/docker.md](docs/docker.md).
 

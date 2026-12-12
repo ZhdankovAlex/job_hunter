@@ -166,7 +166,7 @@ State files and `cv/base.toml` are written atomically (`jobhunter/fsutil.py`: a 
 | `salary_samples.json`, `levels_cache.json` | Salary ranges base, levels.fyi cache |
 | `web_cache.json` | Precomputed pages of the web UI ("Today", "CV vs market", "Companies", scoring skills, form hints); can be deleted |
 | `batch/<date>.json` | The application package: what CVs and letters are built and what is marked sent |
-| `gcal_token.json` | The Google Calendar token (scope `calendar.events`), separate from mail; delete it to disconnect |
+| `gcal_token.json` | The Google Calendar token (scope `calendar.events`), separate from mail: appears after "Connect calendar" on "Calendar" or "Applications"; delete it to disconnect |
 | `gcal_events.json` | A copy of Google Calendar events for the "Calendar" page (a month back to three ahead) |
 | `scheduler.json` | The date of the last scheduled run (Docker, `JOBHUNTER_DAILY_AT`) |
 | `cv_text.json` | CV text for matching |

@@ -139,13 +139,24 @@ next to recent wins, badges, collapsed "Search analytics".
   - **Fit and outcome** — by Fit groups: applied, got to a stage, rejected, silent for more than 14 days.
   - **From application to rejection** — the median and columns by buckets of days.
 
-## One-time Gmail setup
+## Connecting Gmail and Google Calendar
+
+Done once. Mail and calendar share one OAuth client but keep separate tokens, so you can connect just one of them.
 
 1. https://console.cloud.google.com → create a project (for example `job-hunter`).
-2. "APIs & Services" → "Library" → **Gmail API** → Enable; for calendar events also **Google Calendar API**.
+2. "APIs & Services" → "Library" → **Gmail API** → Enable. For the calendar, also **Google Calendar API** → Enable.
 3. "OAuth consent screen" → type **External** → fill in the name and your email → add the mailbox you use for
    job search to "Test users".
 4. "Credentials" → "Create credentials" → **OAuth client ID** → type **Desktop app** → download the JSON and put it
    in the project root as `gmail_client.json` (it is in `.gitignore`).
 5. Run `.venv\Scripts\python.exe applications.py` — a Google sign-in window opens: sign in to that mailbox and allow
-   reading. The first run reads all letters for a year (≈1 letter per second), later only new ones.
+   reading. The first run reads all letters for a year (≈1 letter per second), later only new ones. The token is
+   saved to `state/gmail_token.json`.
+6. Calendar: start the web UI (`python -m web`) and press **"Connect calendar"** on the "Calendar" page (or in the
+   "📅" preview on "Applications"). A Google sign-in window opens: sign in to the same account and allow access to
+   events (scope `calendar.events`: read and create, no settings or calendar list). The window waits up to
+   5 minutes. The token is saved to `state/gcal_token.json`, and the "Calendar" page starts showing events.
+
+Google warns that the app is not verified: it is your own client in testing mode, press "Continue". The button
+returns 409 — there is no `gmail_client.json` in the project root. "Calendar API has not been used" — step 2 was
+skipped for the calendar. To disconnect mail or the calendar, delete its token from `state/`.
