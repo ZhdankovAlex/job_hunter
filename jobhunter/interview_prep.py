@@ -70,12 +70,12 @@ def build(company: str, title: str, text: str, location: str = "") -> dict:
     from .levels import Levels
 
     base = cvgen.load_base()
-    vac = cvgen.Vacancy(title, text, base)
+    vac = cvgen.Vacancy(title, text, base, company)
     holder = type("Job", (), {"title": title, "company": company, "mismatch_lang": ""})()
     cv_match.CvProfile(settings.get().cv.model_dump()).analyze(holder, text)
 
     bullets = [(job, b) for job in base["experience"] for b in job["bullets"] if not b.get("generic")]
-    ranked = sorted(bullets, key=lambda jb: -vac.score(jb[1]["text"], jb[1].get("topics", [])))
+    ranked = sorted(bullets, key=lambda jb: -vac.item_score(jb[1]))
 
     # requirement -> the best experience bullet that has this technology
     have = []

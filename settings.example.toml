@@ -36,6 +36,10 @@ max_age_days = 60
 # their vacancies stay open for a long time.
 priority_companies = []
 
+# Target industries (codes from jobhunter/industry.py, e.g. "fintech", "devtools"): their vacancies rank higher
+# within their category in the daily report and in "Top for review"; the report row shows the industry tag highlighted.
+priority_industries = []
+
 # The "🎯 Top by relevance" section: how many rows and at most how many vacancies of one company.
 top_limit = 100
 top_per_company = 3

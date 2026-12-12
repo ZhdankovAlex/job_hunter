@@ -24,6 +24,24 @@ def test_build_markdown_for_vacancy(base):
     assert "Senior Software Engineer (Backend)" in md  # the headline adapted to the vacancy title
 
 
+def test_thesis_in_every_version_but_one_page(base):
+    """The thesis ([education].thesis_ai — the key name is historical) is in every CV except the one-page variant."""
+    with_thesis = {**base, "education": {**base["education"], "thesis_ai": "Thesis: search over code."}}
+    assert "Thesis: search over code." in cvgen.build_markdown(with_thesis, "Acme", "Senior Software Engineer", VACANCY)
+    assert "Thesis: search over code." in cvgen.build_markdown(with_thesis, "", "", "", generic="backend")
+    one_page = cvgen.build_markdown(with_thesis, "Acme", "Senior Software Engineer", VACANCY, limits=cvgen.Limits(compact=True))
+    assert "Thesis: search over code." not in one_page
+
+
+def test_publications_section_only_when_filled(base):
+    """An empty [publications] gives no empty "## Publications" header (it is empty in the example)."""
+    assert not base["publications"]["text"]
+    assert "## Publications" not in cvgen.build_markdown(base, "Acme", "Senior Software Engineer", VACANCY)
+    filled = {**base, "publications": {"text": "Paper at Example Conf 2024."}}
+    md = cvgen.build_markdown(filled, "Acme", "Senior Software Engineer", VACANCY)
+    assert "## Publications\nPaper at Example Conf 2024." in md
+
+
 def test_one_page_variant_is_shorter(base):
     full = cvgen.build_markdown(base, "Acme", "Senior Software Engineer", VACANCY)
     short = cvgen.build_markdown(base, "Acme", "Senior Software Engineer", VACANCY, limits=cvgen.Limits(compact=True))
@@ -35,6 +53,23 @@ def test_picks_explain_choice(base):
     cvgen.build_markdown(base, "Acme", "Senior Software Engineer", VACANCY, picks=picks)
     assert picks, "the picked bullets and the reasons must be recorded"
 
+
+
+def test_industry_accent_in_summary():
+    """The vacancy's industry adds its own topics (e-commerce → highload/performance, a bank → migrations/SQL);
+    a bullet with industries ranks higher in vacancies of that industry."""
+    items = [{"text": "Migrated a multi-terabyte database with no downtime.", "topics": ["migrations"]},
+             {"text": "Built a cache that keeps pages fast under peak load.", "topics": ["performance", "highload"]},
+             {"text": "Shipped a checkout integration.", "topics": [], "industries": ["ecommerce"]}]
+    text = "Senior Python Developer. Backend services."
+    shop = cvgen.Vacancy("Senior Python Developer", text + " Our e-commerce marketplace and online store.")
+    bank = cvgen.Vacancy("Senior Python Developer", text + " We are a retail bank: deposits, lending, payments.")
+    assert "ecommerce" in shop.industries and "highload" in shop.topics
+    assert "fintech" in bank.industries and "migrations" in bank.topics
+    assert [i["text"][:5] for i in cvgen._pick(items, shop, 1, 2)] == ["Built", "Shipp"]
+    assert cvgen._pick(items, bank, 1, 1)[0]["text"].startswith("Migrated")
+    assert shop.explain_item(items[2])["industries"] == ["ecommerce"]
+    assert cvgen.Vacancy("", "").industries == set()
 
 PROJECT = {"name": "job-hunter", "kind": "open-source", "link": "https://github.com/acme/job-hunter",
            "intro": "A job search pipeline.", "stack": ["Python", "FastAPI"], "requires": ["scraping"],

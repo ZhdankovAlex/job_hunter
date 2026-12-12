@@ -169,7 +169,7 @@ def test_location_points(profile, attrs, points):
 
 def test_base_score_ignores_penalties(profile):
     j = job("Senior Python Developer", penalties=["onsite"], cv_missing=["Rust"])
-    assert profile.base_score(j, "Kafka. Work for one of our clients")[0] == 3 + 2 + 100 + 400
+    assert relevance.total(profile.base_explain(j, "Kafka. Work for one of our clients")) == 3 + 2 + 100 + 400
 
 
 def test_overrides_change_weight_disable_and_add(profile_path):
@@ -191,3 +191,39 @@ def test_broken_overrides_file_is_ignored(profile_path):
     relevance.OVERRIDES_FILE.write_text("{not json", encoding="utf-8")
     assert len(relevance.Profile(profile_path).skills) == 3
     assert json.loads(json.dumps(relevance.read_overrides())) == {"skills": {}, "added": []}
+
+
+# --- score breakdown (Profile.explain): what the number in the report is made of ---
+
+def explain(profile, title="Engineer", text="", marks=(), location=0, **attrs):
+    return profile.explain(job(title, **attrs), text, list(marks), location)
+
+
+def test_parts_add_up_to_score(profile):
+    args = {"title": "Senior Python Developer", "text": "Kafka, redis. Work for one of our clients",
+            "location": 31, "cv_full": True, "cv_missing": ["a", "b", "c"]}
+    parts = explain(profile, **args)
+    assert sum(p.points for p in parts) == score(profile, **args)[0] == relevance.total(parts)
+    assert [(p.kind, p.name, p.points) for p in parts] == [
+        ("skill", "Python", 3), ("skill", "Kafka", 2), ("skill", "Redis", 1), ("location", "location", 31),
+        ("rule", "title_python", 100), ("rule", "title_senior", 400), ("rule", "outsourcing_text", -1000),
+        ("rule", "cv_full_match", 7), ("rule", "cv_missing_cap", -5),
+    ]
+
+
+def test_penalty_is_negative_part_and_zero_weights_are_hidden(profile):
+    parts = explain(profile, penalties=["onsite", "unknown"], score=1)
+    assert [(p.name, p.points) for p in parts] == [("company_priority_per_point", 19), ("penalty_onsite", -29)]
+
+
+def test_parts_text_full_and_short(profile):
+    parts = explain(profile, title="Python Developer", text="kafka. Work for one of our clients")
+    assert relevance.parts_text(parts) == "Python +3\nKafka +2\ntitle_python +100\noutsourcing_text -1000\n= -895"
+    assert relevance.parts_short(parts) == "skills +5, title_python +100, outsourcing_text -1000"
+    assert relevance.parts_text([]) == relevance.parts_short([]) == ""
+
+
+def test_base_parts_skip_text_penalties(profile):
+    j = job("Senior Backend Python Developer")
+    parts = profile.base_explain(j, "Kafka. Work for one of our clients")
+    assert "outsourcing_text" not in {p.name for p in parts}

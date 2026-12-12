@@ -6,7 +6,7 @@ from datetime import date
 from html import escape
 from urllib.parse import quote
 
-from . import config, cv_match, industry, outreach, report, salary, tiers
+from . import config, cv_match, industry, outreach, relevance, report, salary, tiers
 
 # The shared style base (colors, fonts, the size scale) — the same as the web UI's: the file is embedded into the page
 # in full, so the report also opens without the server
@@ -63,11 +63,12 @@ th:hover { color: var(--fg); }
 tbody tr:hover { background: var(--row); }
 td.n { font-variant-numeric: tabular-nums; font-weight: var(--fw-bold); text-align: right; }
 th.n { text-align: right; }
+td.why { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 td.small, .small { color: var(--muted); font-size: var(--fs-sm); }
 a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
 .tag { display: inline-block; padding: 1px var(--sp-2); border-radius: var(--r-pill); background: var(--chip); font-size: var(--fs-xs);
        margin-right: var(--sp-1); white-space: nowrap; }
-.tag.ind { color: var(--accent); } .tag.new { background: var(--accent); color: var(--on-accent); }
+.tag.ind { color: var(--accent); } .tag.ind.hot { background: var(--ok-soft); color: var(--ok); } .tag.new { background: var(--accent); color: var(--on-accent); }
 .tag.top { background: var(--warn-soft); color: var(--warn); }
 .ok { color: var(--ok); } .warn { color: var(--warn); }
 details { margin-top: var(--sp-5); border-top: 1px solid var(--line); padding-top: var(--sp-4); }
@@ -410,9 +411,12 @@ def _levels(job) -> str:
 
 
 def _industry_tags(job) -> str:
-    """Industries of the vacancy as tags (industry.py)."""
-    return "".join(f' <span class="tag ind" title="industry">{_e(industry.LABELS.get(ind, ind))}</span>'
-                   for ind in (getattr(job, "industries", None) or []) if ind != "other")
+    """Industries of the vacancy as tags (industry.py); a target industry (priority_industries) is highlighted."""
+    hot = tiers.priority_industries()
+    return "".join(
+        f' <span class="tag ind{" hot" if ind in hot else ""}" title="industry">'
+        f'{_e(industry.LABELS.get(ind, ind))}</span>'
+        for ind in (getattr(job, "industries", None) or []) if ind != "other")
 
 
 FIT_HI, FIT_MID = 80, 60  # the Fit badge: green from 80 (= gamification.LEAD_FIT, strong ones), yellow from 60
@@ -531,6 +535,14 @@ def _app_marks(j) -> str:
     return "; ".join(m for m in _marks_text(j).split("; ") if m.startswith(_APP_MARKS))
 
 
+def _score_td(job) -> str:
+    """Score cell; "what the score is made of" (relevance.parts_text) as a tooltip on hover."""
+    why = relevance.parts_text(getattr(job, "score_parts", []))
+    if not why:
+        return f'<td class="n">{job.relevance}</td>'
+    return f'<td class="n why" title="{_e(why).replace(chr(10), "&#10;")}">{job.relevance}</td>'
+
+
 def _main_row(j, day: date, is_top: bool, idx: int = 0) -> str:
     """A table row: Fit, role, company, format, date. The rest is in the preview (_preview, the same idx).
 
@@ -618,7 +630,7 @@ def _refused_rows(refused: list) -> list[str]:
 
 def _rejected_rows(rejected: list) -> list[str]:
     return [
-        f'<tr><td class="n">{j.relevance}</td><td>{_e(j.company)}</td><td>{_vacancy_link(j)}</td>'
+        f'<tr>{_score_td(j)}<td>{_e(j.company)}</td><td>{_vacancy_link(j)}</td>'
         f"<td>{_e(j.reject)}</td><td class=\"small\">{_e(j.reject_quote)}</td>"
         f'<td class="small">{_e(report._source(j))}</td></tr>'
         for j in report.pick_rejected(rejected)

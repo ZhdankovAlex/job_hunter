@@ -20,7 +20,7 @@
 | `requirements-lock.in`, `requirements-lock.txt` | Exact versions of all dependencies — CI installs them; `pip-compile` builds the `.txt` from the `.in` |
 | `.github/workflows/` | CI (`ci.yml`) and rebuilding `RELEASE_NOTES.md` after a push to main (`release-notes.yml`) |
 | `RELEASE_NOTES.md` | What changed and when — built automatically, not edited by hand |
-| `settings.toml` | Almost everything: home country, locations and relocation, freehire queries, sources, Telegram, `[manual_jobs]`, mail company aliases, career pages, thresholds |
+| `settings.toml` | Almost everything: home country, locations and relocation, freehire queries, sources, Telegram, `[manual_jobs]`, mail company aliases, career pages, thresholds, target industries (`priority_industries`, see [scoring.md](scoring.md#order-categories)) |
 | `companies.txt` | Companies to check: `Company \| priority 0–3 \| note \| industries \| brands` ([industry.md](industry.md)) |
 | `profile.toml` | Profile for the relevance score: skills with weights and patterns, adjustments |
 | `cv/base.toml` | The CV base: experience, projects, skills, interview stories, cover letter template — every CV and letter is built from it |

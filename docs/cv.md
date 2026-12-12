@@ -14,7 +14,12 @@ Score of every achievement and experience bullet:
 - a vacancy **technology** in the bullet (dictionary `cv_match.TECH_RX`) — 2 points each;
 - a vacancy **topic** shared with the bullet (`TOPICS`: performance, security, highload, …) — 1 point;
 - **text similarity** of the bullet to the vacancy — up to 4 points: TF-IDF cosine over crudely stemmed words
-  (scaling / scaled → scal), IDF over the base bullets, so words present everywhere in the CV weigh less.
+  (scaling / scaled → scal), IDF over the base bullets, so words present everywhere in the CV weigh less;
+- the vacancy's **industry** (`industry.classify` by company, title and text): its topics from
+  `cvgen.INDUSTRY_TOPICS` are added to the vacancy's topics even when the text does not name them (fintech →
+  security, SQL, migrations, reliability; e-commerce → highload, performance, integrations), so the summary and
+  bullets lean towards the industry; a bullet with `industries = ["fintech"]` gets `INDUSTRY_WEIGHT` (2) points in
+  vacancies of that industry. The same ranking is used by cover letters and interview prep.
 
 Then: `pin` — always; the rest by score, from 5 to `bullets_max`. The headline is the AI variant for AI / LLM
 roles, otherwise backend; summary = intro + 2–3 best achievements + closing; skills — what the vacancy has plus
@@ -81,12 +86,14 @@ Automatic CVs during a run (`cvgen.auto_build`: new vacancies with Fit ≥ `auto
 
 `jobhunter/cover_letter.py`, the "Cover letter" page of the web UI (`/cover`, API `POST /api/cover`). Like the CV, the letter invents nothing: achievements from `[summary]` and soft skills from
 `[cover]` in `cv/base.toml` are ranked against the vacancy (technologies, topics, text similarity) and put into a
-template: who you are → what you bring (hard) → how you work (soft) → honestly, what you have not used → a call to talk.
+template: who you are → what you bring (hard) → how you work (soft) → a call to talk.
 
 - **Short** (`short`) — a one-line intro, a bulleted "what I can bring", the stack overlap, a call to talk.
 - **Full** (`full`) — paragraphs: intro, achievements (as a list — CV bullets are written without "I"), stack and soft
   skills.
 
+No topic is said twice: an achievement whose topics are all covered by a picked soft skill is skipped, and the
+stack overlap drops `LLM` / `AI coding agents` (`AI_TECH`) when an AI bullet is already in the letter.
 The letter never lists your gaps: the vacancy's key skills missing from your experience are shown on the page
 only, never in the letter text.
 

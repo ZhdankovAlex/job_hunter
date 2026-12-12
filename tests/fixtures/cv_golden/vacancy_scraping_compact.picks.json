@@ -1,5 +1,6 @@
 [
  {
+  "industries": [],
   "pin": true,
   "score": 0.0,
   "section": "Summary",
@@ -9,6 +10,7 @@
   "topics": []
  },
  {
+  "industries": [],
   "pin": false,
   "score": 1.0,
   "section": "Summary",
@@ -20,6 +22,7 @@
   ]
  },
  {
+  "industries": [],
   "pin": true,
   "score": 2.0,
   "section": "Example Corp",
@@ -31,6 +34,7 @@
   "topics": []
  },
  {
+  "industries": [],
   "pin": false,
   "score": 1.0,
   "section": "Example Corp",
@@ -42,6 +46,7 @@
   ]
  },
  {
+  "industries": [],
   "pin": false,
   "score": 1.35,
   "section": "job-hunter",

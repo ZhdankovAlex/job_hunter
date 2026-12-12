@@ -36,6 +36,47 @@ _RU_SPEAKING_RX = re.compile(
     re.I,
 )
 _LETTER_RX = re.compile(r"[a-zа-яё]", re.I)
+# title adjustments: a key in [scoring] of profile.toml; the first four also count in the "base score" of rejected ones
+_TITLE_RULES = (
+    (_TITLE_PYTHON_RX, "title_python"),
+    (_TITLE_BACKEND_RX, "title_backend"),
+    (_TITLE_DATABASE_RX, "title_database"),
+    (_TITLE_SENIOR_RX, "title_senior"),
+    (_TITLE_PRODUCT_RX, "title_product"),
+    (_TITLE_PLATFORM_RX, "title_platform"),
+)
+
+
+@dataclass(frozen=True)
+class ScorePart:
+    """A term of the score: kind is skill (a skill from the CV), location (location adjustment) or rule ([scoring] key)."""
+
+    kind: str
+    name: str
+    points: int
+
+
+def total(parts: list[ScorePart]) -> int:
+    """The score is the sum of its terms."""
+    return sum(p.points for p in parts)
+
+
+def skill_names(parts: list[ScorePart]) -> list[str]:
+    return [p.name for p in parts if p.kind == "skill"]
+
+
+def parts_text(parts: list[ScorePart]) -> str:
+    """One line per term plus the total — for the tooltip on the score in the HTML report."""
+    if not parts:
+        return ""
+    return "\n".join([*(f"{p.name} {p.points:+d}" for p in parts), f"= {total(parts)}"])
+
+
+def parts_short(parts: list[ScorePart]) -> str:
+    """Short, for Markdown: skills as one sum, then the other terms."""
+    skills = [p.points for p in parts if p.kind == "skill"]
+    rest = [f"{p.name} {p.points:+d}" for p in parts if p.kind != "skill"]
+    return ", ".join([*([f"skills {sum(skills):+d}"] if skills else []), *rest])
 
 
 @dataclass(frozen=True)
@@ -104,35 +145,26 @@ class Profile:
     def _w(self, key: str) -> int:
         return int(self.weights.get(key, 0))
 
-    def score(self, job: Checked, text: str, marks: list[str], location_points: int) -> tuple[int, list[str]]:
-        """Relevance score and matched skills (by weight, descending).
+    def _rule(self, key: str, times: int = 1) -> list[ScorePart]:
+        """A term for a [scoring] key; weight 0 (no such key in profile.toml) adds no term."""
+        points = self._w(key) * times
+        return [ScorePart("rule", key, points)] if points else []
 
-        job — Job or TgJob; text — where to look for skills; marks — marks already set
-        (language etc.); location_points — location adjustment.
-        """
-        title = job.title
-        full = f"{title}\n{text}"
-        matched = [s for s in self.skills if s.rx.search(full)]
-        total = sum(s.weight for s in matched) + location_points
+    def _skill_parts(self, full: str) -> list[ScorePart]:
+        """Matched skills by weight, descending."""
+        matched = sorted((s for s in self.skills if s.rx.search(full)), key=lambda s: -s.weight)
+        return [ScorePart("skill", s.name, s.weight) for s in matched]
 
-        for rx, key in (
-            (_TITLE_PYTHON_RX, "title_python"),
-            (_TITLE_BACKEND_RX, "title_backend"),
-            (_TITLE_DATABASE_RX, "title_database"),
-            (_TITLE_SENIOR_RX, "title_senior"),
-            (_TITLE_PRODUCT_RX, "title_product"),
-            (_TITLE_PLATFORM_RX, "title_platform"),
-        ):
-            if rx.search(title):
-                total += self._w(key)
-        if _OUTSOURCING_RX.search(text):
-            total += self._w("outsourcing_text")
+    def _title_parts(self, title: str, rules: tuple[tuple[re.Pattern[str], str], ...]) -> list[ScorePart]:
+        return [part for rx, key in rules if rx.search(title) for part in self._rule(key)]
 
-        total += getattr(job, "score", 0) * self._w("company_priority_per_point")
+    def _text_parts(self, job: Checked, title: str, text: str, full: str, marks: list[str]) -> list[ScorePart]:
+        """Outsourcing, vacancy language, Go/JVM, years of experience — by the text and the language filter's marks."""
+        parts = self._rule("outsourcing_text") if _OUTSOURCING_RX.search(text) else []
         letters = _LETTER_RX.findall(full)
         in_russian = bool(letters) and len(_CYRILLIC_RX.findall(full)) / len(letters) > 0.3
         if in_russian or has_mark(marks, Mark.RUSSIAN) or _RU_SPEAKING_RX.search(full):
-            total += self._w("russian_language")
+            parts += self._rule("russian_language")
         has_python_title = bool(_TITLE_PYTHON_RX.search(title))
         mismatch = has_mark(marks, Mark.PYTHON_NOT_PRIMARY) or getattr(job, "language_mismatch_warning", False)
         go = (
@@ -141,52 +173,74 @@ class Profile:
             or (not has_python_title and bool(config.GO_REQUIRED_RX.search(text)))
         )
         if go:
-            total += self._w("go_required")
+            parts += self._rule("go_required")
         elif mismatch:
-            total += self._w("language_mismatch")
+            parts += self._rule("language_mismatch")
         if config.JVM_SPRING_RX.search(full):
-            total += self._w("jvm_spring")
+            parts += self._rule("jvm_spring")
         if config.YEARS_8_PLUS_RX.search(full):
-            total += self._w("years_8_plus")
+            parts += self._rule("years_8_plus")
         if has_mark(marks, Mark.LOCAL_NICE):
-            total += self._w("local_language_nice")
+            parts += self._rule("local_language_nice")
         if has_mark(marks, Mark.NOT_ENGLISH) and not in_russian:
-            total += self._w("not_english")
+            parts += self._rule("not_english")
+        return parts
 
+    def _job_parts(self, job: Checked) -> list[ScorePart]:
+        """Company priority from companies.txt and the text check penalties (verify.py)."""
+        parts = self._rule("company_priority_per_point", getattr(job, "score", 0))
         for penalty in getattr(job, "penalties", []):
-            total += self._w(f"penalty_{penalty}")
-        # match with the CV: a full one goes up, gaps and mismatches go down
-        if getattr(job, "cv_full", False):
-            total += self._w("cv_full_match")
-        missing = len(getattr(job, "cv_missing", []))
-        total += max(missing * self._w("cv_missing_each"), self._w("cv_missing_cap")) if missing else 0
-        total += len(getattr(job, "cv_mismatch", [])) * self._w("cv_mismatch_each")
+            parts += self._rule(f"penalty_{penalty}")
+        return parts
 
+    def _cv_parts(self, job: Checked) -> list[ScorePart]:
+        """Match with the CV: a full one goes up, gaps and mismatches go down (not below cv_missing_cap)."""
+        parts = self._rule("cv_full_match") if getattr(job, "cv_full", False) else []
+        missing = len(getattr(job, "cv_missing", []))
+        if missing:
+            each, cap = missing * self._w("cv_missing_each"), self._w("cv_missing_cap")
+            key, points = ("cv_missing_each", each) if each >= cap else ("cv_missing_cap", cap)
+            parts += [ScorePart("rule", key, points)] if points else []
+        return parts + self._rule("cv_mismatch_each", len(getattr(job, "cv_mismatch", [])))
+
+    def _freehire_parts(self, job: Checked) -> list[ScorePart]:
+        """freehire fields: relocation support, a EUR salary range from 60k a year."""
         extra = getattr(job, "extra", None) or {}
         enrichment = extra.get("enrichment") or {}
-        if enrichment.get("relocation") == "supported":
-            total += self._w("freehire_relocation")
+        parts = self._rule("freehire_relocation") if enrichment.get("relocation") == "supported" else []
         if enrichment.get("salary_currency") == "EUR":
             yearly = {"year": 1, "month": 12}.get(enrichment.get("salary_period") or "year", 0)
             top_salary = max(enrichment.get("salary_min") or 0, enrichment.get("salary_max") or 0)
             if top_salary * yearly >= 60000:
-                total += self._w("salary_eur_60k")
+                parts += self._rule("salary_eur_60k")
+        return parts
 
-        matched.sort(key=lambda s: -s.weight)
-        return total, [s.name for s in matched]
+    def explain(self, job: Checked, text: str, marks: list[str], location_points: int) -> list[ScorePart]:
+        """Terms of the score: skills (by weight, descending), location, [scoring] adjustments; score = total(parts).
 
-    def base_score(self, job: Checked, text: str) -> tuple[int, list[str]]:
-        """Score only by skills and role title — without penalties and location adjustments."""
-        full = f"{job.title}\n{text}"
-        matched = sorted((s for s in self.skills if s.rx.search(full)), key=lambda s: -s.weight)
-        total = sum(s.weight for s in matched)
-        for rx, key in (
-            (_TITLE_PYTHON_RX, "title_python"), (_TITLE_BACKEND_RX, "title_backend"),
-            (_TITLE_DATABASE_RX, "title_database"), (_TITLE_SENIOR_RX, "title_senior"),
-        ):
-            if rx.search(job.title):
-                total += self._w(key)
-        return total, [s.name for s in matched]
+        job — Job or TgJob; text — where to look for skills; marks — marks already set
+        (language etc.); location_points — location adjustment.
+        """
+        title = job.title
+        full = f"{title}\n{text}"
+        return [
+            *self._skill_parts(full),
+            *([ScorePart("location", "location", location_points)] if location_points else []),
+            *self._title_parts(title, _TITLE_RULES),
+            *self._text_parts(job, title, text, full, marks),
+            *self._job_parts(job),
+            *self._cv_parts(job),
+            *self._freehire_parts(job),
+        ]
+
+    def score(self, job: Checked, text: str, marks: list[str], location_points: int) -> tuple[int, list[str]]:
+        """Relevance score and matched skills (by weight, descending) — the sum of explain() terms."""
+        parts = self.explain(job, text, marks, location_points)
+        return total(parts), skill_names(parts)
+
+    def base_explain(self, job: Checked, text: str) -> list[ScorePart]:
+        """Terms of the "base score": only skills and the role title — no penalties or location adjustments."""
+        return [*self._skill_parts(f"{job.title}\n{text}"), *self._title_parts(job.title, _TITLE_RULES[:4])]
 
     def location_points(self, job: Job) -> int:
         """Location adjustment for a vacancy from an ATS/aggregator."""

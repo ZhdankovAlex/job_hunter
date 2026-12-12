@@ -23,6 +23,7 @@ from jobhunter import (
     keys,
     levels,
     progress,
+    relevance,
     report,
     salary as salary_rules,
     settings,
@@ -639,13 +640,15 @@ def _stage_scoring(ctx: RunContext) -> None:
 
     profile = ctx.profile = Profile()
     for job in ctx.fresh:
-        job.relevance, job.matched_skills = profile.score(
-            job, job.description, job.lang_marks, profile.location_points(job)
-        )
+        _set_score(job, profile.explain(job, job.description, job.lang_marks, profile.location_points(job)))
     for job in tg_jobs:
-        job.relevance, job.matched_skills = profile.score(
-            job, job.text, job.marks, profile.tg_location_points(job)
-        )
+        _set_score(job, profile.explain(job, job.text, job.marks, profile.tg_location_points(job)))
+
+
+def _set_score(job, parts: list[relevance.ScorePart]) -> None:
+    """Score = sum of the terms; the terms stay in the vacancy for "what the score is made of" in the reports."""
+    job.score_parts = parts
+    job.relevance, job.matched_skills = relevance.total(parts), relevance.skill_names(parts)
 
 
 def _stage_salaries(ctx: RunContext) -> None:
@@ -676,7 +679,7 @@ def _score_rejected(ctx: RunContext) -> None:
     unique_rejected: dict = {}
     for job in ctx.rejected:
         text = getattr(job, "description", "") or getattr(job, "text", "")
-        job.relevance, job.matched_skills = ctx.profile.base_score(job, text)
+        _set_score(job, ctx.profile.base_explain(job, text))
         key = (keys.company_key(job.company), norm_name(job.title))
         if key not in unique_rejected or job.relevance > unique_rejected[key].relevance:
             unique_rejected[key] = job

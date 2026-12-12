@@ -39,6 +39,7 @@ FIELDS: dict[str, str] = {
     "country_bound_remote": "Show remote jobs bound to another country",
     "max_age_days": "Vacancies older than this many days are not shown",
     "priority_companies": "Priority companies (a softer role filter, no freshness window)",
+    "priority_industries": "Target industries — ranked higher in the report",
     "top_limit": "\"Top by relevance\": rows",
     "top_per_company": "\"Top by relevance\": at most this many vacancies of one company",
     "must_report_companies": "Companies that always get a row in the summary",

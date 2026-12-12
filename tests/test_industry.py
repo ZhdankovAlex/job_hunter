@@ -190,3 +190,101 @@ def test_companies_page_is_fast_while_run_rewrites_inputs(client, monkeypatch): 
         request.join(10)
     web.cache.wait_refresh("companies_by_industry", 10)
     assert http.get("/api/companies").json()["vacancies"] == 2  # recomputed
+
+
+def test_trading_is_separate_from_banks():
+    text = "A forex and CFD broker: we build the trading platform for retail traders."
+    assert industry.classify("Acme", "Backend Engineer", text, industry.Listed([])) == ["trading"]
+
+
+def test_client_list_is_not_industry():
+    text = "Our customers in banking and healthcare use Claude."  # the clients' industries are not the company's
+    assert "fintech" not in industry.classify("Anthropic", "Applied AI Engineer", text)
+
+
+def test_known_company_ignores_client_industries():
+    text = "Adyen processes payments for marketplaces, crypto exchanges and online casinos."
+    assert industry.classify("Adyen", "Backend Developer", text) == ["fintech"]
+
+
+@pytest.mark.parametrize("company, title, text, expected", [
+    ("Acme", "Backend Engineer", "An AI research company building foundation models.", "ai"),
+    ("Acme Talent", "Senior Engineer", "This position is listed on behalf of a partner company.", "outsource"),
+    ("Microsoft", "Software Engineer", "", "bigtech"),
+])
+def test_detects_industry_more(company, title, text, expected):
+    assert expected in industry.classify(company, title, text, industry.Listed([]))
+
+
+@pytest.mark.parametrize("text, wrong", [
+    # LLM experience as a requirement does not make an AI company
+    ("Django, PostgreSQL. Experience with LLMs is a plus.", "ai"),
+    # "IT services" as a job board category is not outsourcing
+    ("Category: IT Services. We value fast feedback.", "outsource"),
+    # a game-changer is not gamedev
+    ("A game-changer for logistics; casino-style UI is not our thing.", "gamedev"),
+])
+def test_no_false_positive_more(text, wrong):
+    assert wrong not in industry.classify("Acme", "Backend Engineer", text, industry.Listed([]))
+
+
+def _listed():
+    from jobhunter.models import Company
+
+    return industry.Listed([
+        Company("Acme Holdings", industries=["ecommerce"], brands=["ShopRocket", "SRX"]),
+        Company("Acme Bank", 2, industries=["fintech"]),
+        Company("Plain Co"),
+    ])
+
+
+def test_listed_companies_and_brands():
+    marks = _listed()
+    assert industry.classify("Acme Bank", "Python Developer", "We build games.", marks) == ["fintech"]
+    # a brand in the company field or in the text of a post without a company counts for the owner
+    assert marks.owner("ShopRocket") == "Acme Holdings"
+    assert marks.owner("NDA", "ShopRocket is hiring Python developers") == "Acme Holdings"
+    assert industry.classify("NDA", "Python", "ShopRocket is hiring", marks) == ["ecommerce"]
+    # a short brand is not searched in the text; case matters; an explicit company beats a brand mention
+    assert marks.owner("NDA", "SRX is hiring") == "" and marks.owner("NDA", "shoprocket fans") == ""
+    assert marks.owner("Plain Co", "ex-ShopRocket team") == "Plain Co"
+
+
+def test_load_companies_extra_fields(tmp_path):
+    from jobhunter.companies import load_companies
+
+    f = tmp_path / "c.txt"
+    f.write_text("# x\nOld|2|note\nBare\nNew|1|n|fintech, trading|Brand A, Brand B\n"
+                 "Dup|1||fintech|X\nDup|3|||Y\n", encoding="utf-8")
+    by = {c.name: c for c in load_companies(f)}
+    assert (by["Old"].score, by["Old"].note, by["Old"].industries) == (2, "note", [])
+    assert by["Bare"].score == 0
+    assert by["New"].industries == ["fintech", "trading"] and by["New"].brands == ["Brand A", "Brand B"]
+    assert by["Dup"].score == 3 and by["Dup"].industries == ["fintech"] and by["Dup"].brands == ["X", "Y"]
+
+
+def test_companies_txt_codes_are_known():
+    from jobhunter.companies import load_companies
+
+    bad = {(c.name, i) for c in load_companies() for i in c.industries if i not in industry.LABELS}
+    assert not bad
+
+
+def test_company_industry_share_counts_vacancies():
+    # every vacancy has three marks — the company still gets fintech, it is on 100% of its vacancies
+    jobs = [{"company": "Acme", "title": f"Dev {i}", "url": f"u{i}", "day": "2026-11-17",
+             "industries": ["fintech", "ecommerce", "b2b-saas"]} for i in range(2)]
+    row = industry.companies_overview(jobs, lambda n: "", {}, industry.Listed([]))[0]
+    assert row["name"] == "Acme" and "fintech" in row["industries"]
+
+
+def test_priority_industry_sorts_first_and_tags(use_settings):
+    from jobhunter import html_report, tiers
+
+    use_settings(priority_industries=["fintech"])
+    mk = lambda inds: SimpleNamespace(tier=1, industries=inds, posted=None, relevance=5, salary="",
+                                      salary_note="")
+    a, b = mk(["ecommerce"]), mk(["fintech"])
+    assert sorted([a, b], key=tiers.sort_key)[0] is b
+    assert "tag ind hot" in html_report._industry_tags(b) and "fintech" in html_report._industry_tags(b)
+    assert "hot" not in html_report._industry_tags(a) and html_report._industry_tags(mk(["other"])) == ""

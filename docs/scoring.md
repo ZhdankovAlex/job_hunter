@@ -27,7 +27,10 @@ Vacancies are sorted by category first, then by freshness within the category (u
 weeks, a month, older; `AGE_BUCKETS`), and only then by score (`jobhunter/tiers.py`): a fresh vacancy with
 skill gaps goes above an old perfect match — a fresh one has a better chance of an invitation. A vacancy
 without a date counts as "up to a month". Right after the category comes money: a vacancy whose stated range
-is entirely below `[salary] min_monthly_eur` goes to the end of its category (0 — no threshold).
+is entirely below `[salary] min_monthly_eur` goes to the end of its category (0 — no threshold). Next come target
+industries: a vacancy from an industry listed in `priority_industries` (`settings.toml`, codes from
+`jobhunter/industry.py`, empty by default) goes above the others within its category, and its industry tag in the
+HTML report is highlighted (`tiers.is_priority_industry`).
 
 The category is not shown in the report — it only sets the order. Categories: 1) Backend, 2) ML / AI, 3) DevOps / platform (including roles that are operations by text),
 4) other — full-stack, frontend, data / analytics and vacancies whose key stack is not in the CV.
@@ -38,6 +41,20 @@ The category is not shown in the report — it only sets the order. Categories: 
 Backend / PostgreSQL in the title, product vs platform, company priority from `companies.txt`
 (`company_priority_per_point`), location, primary language, experience, Fit. Skills and weights can also be
 changed on the "Search" page of the web UI, tab "Scoring skills" (saved to `profile_overrides.json` on top of `profile.toml`).
+
+### What the score is made of
+
+`Profile.explain` returns the terms of the score (`relevance.ScorePart`: kind, name, points); the score is their sum
+(`relevance.total`), and `Profile.score` is the same sum plus the matched skills. Terms with zero points are not shown.
+Term names are the skills from `profile.toml`, `location` (the location adjustment) and `[scoring]` keys
+(`title_python`, `outsourcing_text`, `penalty_onsite`, `cv_missing_each` or `cv_missing_cap` — whichever fired…):
+the name tells which weight to tune. The terms stay in the vacancy (`score_parts`) and show in the reports:
+
+- **HTML report**, "Rejected by filters": the raw score is underlined with dots; on hover, a tooltip with one line
+  per term and the total: `Python +3`, `title_python +100`, `outsourcing_text -1000`, `= -895`. The raw score counts
+  only skills and the role title (`Profile.base_explain`). The preview shows just the number.
+- **Markdown report**: in the "🎯 Top N" and "⭐ Top for review" tables, next to the score in small print —
+  skills as one sum and the other terms: `**-895** <sub>skills +5, title_python +100, outsourcing_text -1000</sub>`.
 
 ## CV matching
 
