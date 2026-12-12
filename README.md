@@ -58,26 +58,26 @@ countries, sources — is configured in plain TOML files.
 
 ## Screenshots
 
-Screenshots are taken on demo data: vacancies are public, applications and the CV are fictional. Some were made
-for the previous version of the UI and will be retaken.
-
-<!-- TODO (screenshots step): retake all on the new UI and add the missing ones: docs/img/today.png,
-     docs/img/calendar.png, docs/img/batch.png; skills.png becomes the "Search" page. -->
+Screenshots are taken on demo data: vacancies are public, applications and the CV are fictional.
 
 | | |
 |---|---|
-| ![Pipeline](docs/img/pipeline.png) | ![Report](docs/img/reports.png) |
-| Pipeline: a live run by stages | Report: vacancies with score, Fit % and filters |
-| ![Applications](docs/img/applications.png) | ![Progress](docs/img/progress.png) |
-| Applications: statuses from mail and manual events, the funnel on top | Progress: rank, streak, the next step of the week, wins and badges |
-| ![Profile](docs/img/profile.png) | ![CV](docs/img/cv.png) |
-| Profile: the CV base edited from the browser | A CV for a vacancy and why each bullet was picked |
+| ![Today](docs/img/today.png) | ![Pipeline](docs/img/pipeline.png) |
+| Today: the next step, strong vacancies, upcoming calls | Pipeline: a finished run by stages |
+| ![Report](docs/img/reports.png) | ![Package](docs/img/batch.png) |
+| Report: vacancies with score, Fit % and filters | Application package: CVs and letters for several vacancies |
+| ![Applications](docs/img/applications.png) | ![Calendar](docs/img/calendar.png) |
+| Applications: statuses from mail and manual events, the funnel on top | Calendar: calls of the week and preparation |
+| ![Progress](docs/img/progress.png) | ![Profile](docs/img/profile.png) |
+| Progress: rank, streak, activity over a year and trends | Profile: the CV base edited from the browser |
+| ![CV](docs/img/cv.png) | ![Cover letter](docs/img/cover.png) |
+| A CV for a vacancy and why each bullet was picked | A cover letter for a vacancy and why each point was picked |
 | ![Interview prep](docs/img/prep.png) | ![CV vs market](docs/img/market.png) |
 | Interview preparation | CV vs market |
-| ![Skills](docs/img/skills.png) | ![Sources](docs/img/sources.png) |
+| ![Search](docs/img/search.png) | ![Sources](docs/img/sources.png) |
 | Search settings: skills and their weights | Sources of the last run |
-| ![Cover letter](docs/img/cover.png) | ![Companies](docs/img/companies.png) |
-| A cover letter for a vacancy and why each point was picked | Companies by industry: who is hiring, the market per industry |
+| ![Companies](docs/img/companies.png) |  |
+| Companies by industry: who is hiring, the market per industry |  |
 
 ## Quick start
 

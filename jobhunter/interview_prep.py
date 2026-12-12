@@ -94,8 +94,8 @@ def build(company: str, title: str, text: str, location: str = "") -> dict:
         f"{current['company']} is a {intro[0].lower()}{intro[1:]}",
         "There I " + "; ".join(top) + ".",
         f"Day to day I work with {', '.join(stack)}." if stack else "",
-        f"Before that I spent almost four years at {previous['company']} as a {previous['title']}, where I "
-        + _headline(previous["bullets"][0]["text"]) + ".",
+        f"Before that I worked at {previous['company']} as a {previous['title']}, where I "
+        + _headline(previous["bullets"][0]["text"]) + "." if previous is not current else "",
         "Which project would you like me to go deeper into?",
     ]
 

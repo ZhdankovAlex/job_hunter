@@ -389,3 +389,11 @@ def test_cover_page_has_field_for_every_phrase(base):
     page = TestClient(web.app).get("/cover").text
     assert all(f'<input name="{k}"' in page for k in cv_base.COVER_KEYS)
     assert all(f'data-pane="{p}"' in page for p in ("build", "template"))
+
+
+def test_prep_pitch_does_not_invent_the_previous_job(base):
+    """One job in the base: no "before that" and no made-up length of service."""
+    from jobhunter import interview_prep
+    pitch = interview_prep.build("Acme", "Python Developer", "Python, Docker")["pitch"]
+    assert "Before that" not in pitch
+    assert "years at" not in pitch

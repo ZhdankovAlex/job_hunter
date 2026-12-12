@@ -21,9 +21,9 @@
   <table class="data industries">
     <thead><tr><th>Industry</th><th class="num">Companies</th><th class="num">Vacancies</th><th class="num">Remote</th><th>Salary</th><th>Most requested</th></tr></thead>
     <tbody>
-      {% for ind in inds if d.counts[ind].all or by_ind.get(ind) %}{% set m = by_ind.get(ind) %}{% set c = d.counts[ind] %}
+      {% for ind in inds if d.counts.get(ind) or by_ind.get(ind) %}{% set m = by_ind.get(ind) %}{% set total = d.counts.get(ind, 0) %}
       <tr class="{{ 'on' if ind == industry }}" onclick="location.href='{{ q(ind=ind) }}'"><td><a href="{{ q(ind=ind) }}">{{ d.labels.get(ind, ind) }}</a></td>
-        <td class="num">{{ c.all }}</td>
+        <td class="num">{{ total }}</td>
         <td class="num">{{ m.vacancies if m else 0 }}</td>
         <td class="num">{{ m.remote_share ~ '%' if m and m.remote_share is not none else '—' }}</td>
         <td class="small">{% if m and m.salary_median %}€{{ '{:,}'.format(m.salary_median|int).replace(',', ' ') }} <span class="muted">({{ m.salaries }})</span>{% else %}<span class="muted">few salary ranges ({{ m.salaries if m else 0 }})</span>{% endif %}</td>
