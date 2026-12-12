@@ -1,9 +1,12 @@
 """Batch applications (jobhunter/batch.py, the "Package" page backend): selection, order, build, "sent"."""
 import json
 import tomllib
+from urllib.parse import quote
 
 import pytest
+from fastapi.testclient import TestClient
 
+import web.app as web
 from jobhunter import batch, config, cvgen, manual_apps
 
 LONG = "We build a Python backend: FastAPI, PostgreSQL, Kafka, Docker. " * 20
@@ -126,3 +129,19 @@ def test_short_company_name_applied_elsewhere(env):
     manual_apps.add_event("42", "applied", url="https://www.42.com/careers/research-platform-engineer")
     item = batch.candidates()[1][0]
     assert item["applied"] == "" and item["status"]
+
+
+def test_api(env):
+    client = TestClient(web.app)
+    data = client.get("/api/batch").json()
+    assert data["day"] == "2026-12-03" and data["fit_min"] == 80 and data["items"]
+    assert data["items"][0]["applied"] == ""
+    r = client.post("/api/batch/build", json={"url": JOBS[0]["url"]})
+    assert r.status_code == 200 and r.json()["cv"] == "/files/cv_out/batch/x.pdf"
+    assert client.post("/api/batch/sent", json={"url": "https://nope.example"}).status_code == 404
+    assert client.post("/api/batch/sent", json={"url": JOBS[0]["url"], "day": "2026-12-03"}).json()["sent"]
+    page = client.get("/batch?day=2026-12-03").text
+    assert JOBS[0]["company"] in page and "/prep?url=" + quote(JOBS[0]["url"]) + "&amp;date=2026-12-03" in page
+
+
+

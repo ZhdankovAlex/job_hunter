@@ -76,6 +76,7 @@ tail, e.g. "Acme Labs" for the entry "Acme") appear nowhere: not in the report, 
 top and Telegram. Brands of one company are separate entries.
 
 The same vacancy (company + title) in several locations is merged into one row.
+Different vacancy IDs in the links with dissimilar texts stay separate rows (`keys.same_posting`).
 
 ## Experience and an office with relocation
 

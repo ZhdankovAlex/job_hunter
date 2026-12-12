@@ -110,3 +110,16 @@ def test_html_escapes_and_links():
     card = si.Insight("fast", "⚡", "A <b>", "why", "do", "/market", "CV vs market")
     html = si.insights_html([card])
     assert "A &lt;b&gt;" in html and 'href="/market" target="_top"' in html
+
+
+def test_fast_rejects_with_low_fit_point_to_resume():
+    staged = [rejected(f"C{i}", 0, 1) for i in range(10)]
+    cards = si.insights(si.outcomes(staged, {f"c{i}": 50 for i in range(10)}, today=day(30)), staged)
+    fast = next(c for c in cards if c.key == "fast")
+    assert "cv" in fast.title.lower() and fast.link == "/market"
+
+
+def test_slow_rejects_mean_people_read_resume():
+    staged = [rejected(f"C{i}", 0, 7) for i in range(10)]
+    cards = si.insights(si.outcomes(staged, {}, today=day(30)), staged)
+    assert next(c for c in cards if c.key == "fast").link == "/cv"

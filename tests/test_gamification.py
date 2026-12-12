@@ -409,3 +409,11 @@ def test_rejections_count_like_trend_chart():
     game = g.build(day(5), staged(many, *others), goal=8, cv_dir=NO_CV, jobs_dir=NO_CV)
     assert badge(game, "Unbreakable").earned  # 3 days of Payco + 7 companies = 10; two Payco rejections in a day — one
     assert badge(game, "Unbreakable").earned_on == day(3)
+
+
+def test_heatmap_covers_longest_period_and_future_is_empty():
+    game = g.build(day(2), staged(Application("Acme", [ev(day(1), APPLIED)])), goal=8, cv_dir=NO_CV, jobs_dir=NO_CV)
+    # the map is a year: YEAR_WEEKS weeks, the last one is the current week
+    assert len(game.heat) == pc.YEAR_WEEKS == 53 and all(len(w) == 7 for w in game.heat)
+    cell = game.heat[-1][1]
+    assert cell is not None and (cell.day, cell.n) == (day(1), 1) and game.heat[-1][3] is None

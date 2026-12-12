@@ -84,7 +84,7 @@ hide_russia_only = false
 # Names as in sites.SOURCES / on the Sources page. Off by default: Russian-language
 # job sites and adapters for single company sites (examples of how to connect a site without an ATS);
 # remove a name from the list to query that source.
-disabled = ["habr career", "hirehi", "aiven", "bolt", "fin.dev", "gurtam", "rivian", "01.tech", "paychex"]
+disabled = ["habr career", "hirehi", "talanto", "aiven", "bolt", "fin.dev", "gurtam", "rivian", "01.tech", "paychex"]
 
 # --- freehire.me: the main source (https://freehire.me/docs/api) ---------------------
 [freehire]

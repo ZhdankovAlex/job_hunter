@@ -56,6 +56,9 @@ def main() -> None:
     if args.render:
         html_path, pdf_path = cvgen.render(args.render, pdf=not args.no_pdf, style=args.style)
         print(f"Done: {pdf_path or html_path}")
+        # --render does not shrink: after manual edits the one-page variant may spill onto a second page
+        if pdf_path and args.render.stem.endswith("_1p") and (pages := cvgen.pdf_pages(pdf_path)) > 1:
+            print(f"⚠ The one-page variant took {pages} pages — shorten the text in the .md and build it again")
         return
     if args.base:
         person = "_".join(w.capitalize() for w in cvgen.load_base()["name"].split())  # the name from cv/base.toml

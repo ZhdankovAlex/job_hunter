@@ -187,3 +187,29 @@ def test_hn_whoishiring_reads_top_level_comments_of_latest_thread():
     assert "payments infrastructure" in job.description and job.posted is not None
     # the old (October) thread is not read
     assert not any("story_200" in str(c[2]) for c in http.calls)
+
+
+def test_talanto_reads_initial_jobs_skips_locked_and_unfit_titles():
+    job_url = "https://talanto.work/jobs/11111111-1111-4111-8111-111111111111"
+    http = FakeHttp({
+        sites.TALANTO_URL: fixture_text("talanto_list.html"),
+        job_url: fixture_text("talanto_job.html"),
+    })
+    jobs = list(sites.talanto(http))
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert (job.title, job.company) == ("Python Developer (FastAPI)", "Acme")
+    assert job.url == job_url
+    assert job.location == "Remote"
+    assert job.remote is True
+    assert job.salary == "up to 300000 RUB"
+    assert job.employment == "full"
+    assert job.posted.date().isoformat() == "2026-11-26"
+    # the text is behind the "$2e" reference to the stream chunk «2e:T<length in bytes>,…»
+    assert "Опыт от 4 лет." in job.description and "<li>" not in job.description
+    assert "short" not in job.description
+    assert "telegram.me/example_jobs/100" in job.description  # the original post goes into the text
+    # the locked job (hidden company) and the analyst are not opened
+    assert "https://talanto.work/jobs/22222222-2222-4222-8222-222222222222" not in http.calls
+    assert "https://talanto.work/jobs/33333333-3333-4333-8333-333333333333" not in http.calls
+    assert len(http.calls) == 2  # fewer than TALANTO_PAGE jobs on the page: no next page

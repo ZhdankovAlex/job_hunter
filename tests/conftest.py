@@ -47,6 +47,31 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_run_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """state/progress*.json go to a temp folder: "Stop the run" takes the pid from progress.json and kills the
+    process tree, so pytest during a live run used to kill it."""
+    from jobhunter import progress
+
+    for name in ("PROGRESS_FILE", "HISTORY_FILE", "CONTROL_FILE"):
+        monkeypatch.setattr(progress, name, tmp_path / getattr(progress, name).name)
+
+
+@pytest.fixture(autouse=True)
+def no_real_web_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """state/web_cache.json goes to a temp folder: a test with TestClient and no patch of its own read the real
+    cache, and the background refresh of a stale value (nav_counts) wrote to the real file. Refresh threads are
+    joined before the patch is undone, otherwise a late thread writes to the real path."""
+    import web.cache
+
+    monkeypatch.setattr(web.cache, "WEB_CACHE_FILE", tmp_path / "web_cache.json")
+    monkeypatch.setattr(web.cache, "_memory_cache", {})
+    monkeypatch.setattr(web.cache, "_refreshing", {})
+    yield
+    for thread in list(web.cache._refreshing.values()):
+        thread.join(10)
+
+
+@pytest.fixture(autouse=True)
 def _restore_settings() -> Any:
     """settings.use() in a test does not leak into the next ones."""
     from jobhunter import settings

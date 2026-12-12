@@ -397,3 +397,57 @@ def test_prep_pitch_does_not_invent_the_previous_job(base):
     pitch = interview_prep.build("Acme", "Python Developer", "Python, Docker")["pitch"]
     assert "Before that" not in pitch
     assert "years at" not in pitch
+
+
+def test_api_projects_and_skills_reach_generated_cv(base):
+    import web.app as web
+    http = TestClient(web.app)
+    projects = http.get("/api/cv-base/projects").json()["projects"]
+    projects[0]["bullets"].insert(0, _bullet("**Scores 3000 vacancies** a day.", pin=True))
+    assert http.put("/api/cv-base/projects", json={"projects": projects}).status_code == 200
+    groups = http.get("/api/cv-base/skills").json()["groups"]
+    groups[0]["items"].append({"text": "Litestar", "always": True, "extra": {}})
+    assert http.put("/api/cv-base/skills", json={"groups": groups}).status_code == 200
+
+    md = cvgen.build_markdown(cvgen.load_base(), "Acme", "Python Developer", "Python scraping of job boards")
+    assert "**Scores 3000 vacancies** a day." in md and "Litestar" in md
+
+    no_topics = {**projects[0], "requires": []}
+    assert http.put("/api/cv-base/projects", json={"projects": [no_topics]}).status_code == 422  # would never reach a CV
+
+
+def test_api_cover_template_reaches_letter(base):
+    import web.app as web
+    http = TestClient(web.app)
+    cover = http.get("/api/cv-base/cover").json()
+    cover["fields"]["greeting"] = "Hello {company} people,"
+    cover["fields"]["intro"] = "Backend engineer applying to {company}."
+    cover["soft"] = [_soft("I keep a decision log for the team.", topics=["quality"])]
+    r = http.put("/api/cv-base/cover", json={"fields": cover["fields"], "soft": cover["soft"]})
+    assert r.status_code == 200
+    from jobhunter import cover_letter
+    text = cover_letter.build("Acme", "Python Developer", "Python, testing and code quality", "short")["text"]
+    assert text.startswith("Hello Acme people,") and "Backend engineer applying to Acme." in text
+    assert "I keep a decision log for the team." in text
+    bad = {**cover["fields"], "sign": "{name}"}
+    assert http.put("/api/cv-base/cover", json={"fields": bad, "soft": []}).status_code == 422
+
+
+def test_api_stories_and_question_keys(base):
+    """The question keys in the API schema are those of interview_prep.BEHAVIORAL: otherwise the form offers a question
+    that no story is ever matched to."""
+    import typing
+
+    import web.app as web
+    from jobhunter import interview_prep
+    from web import models
+    assert set(typing.get_args(models.Question)) == set(interview_prep.BEHAVIORAL) == set(interview_prep.BEHAVIORAL_LABELS)
+    http = TestClient(web.app)
+    stories = http.get("/api/cv-base/stories").json()["stories"]
+    stories[0]["result"] = "Latency p95 dropped from 800 ms to 120 ms."
+    assert http.put("/api/cv-base/stories", json={"stories": stories}).status_code == 200
+    assert cv_base.read_stories()["stories"][0]["result"] == "Latency p95 dropped from 800 ms to 120 ms."
+    bad = [{**stories[0], "questions": ["teamwork"]}]
+    assert http.put("/api/cv-base/stories", json={"stories": bad}).status_code == 422
+    page = http.get("/prep").text
+    assert all(f'data-pane="{p}"' in page for p in ("build", "stories"))

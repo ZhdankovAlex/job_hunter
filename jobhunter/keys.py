@@ -19,6 +19,24 @@ def url_ids(url):
     return {m.lower() for m in _ID_RX.findall(url)}
 
 
+_WORD_RX = re.compile(r"\w+")
+
+
+def same_posting(a, b, threshold: float = 0.8) -> bool:
+    """Whether two records with the same company and title (models.Job) are one vacancy.
+
+    Different IDs in the links and dissimilar texts (the share of common words below threshold) are different
+    vacancies, e.g. two teams with one title. The same ID, no ID, or no text in one of them — one vacancy.
+    """
+    ids_a, ids_b = url_ids(a.url), url_ids(b.url)
+    if not ids_a or not ids_b or ids_a & ids_b:
+        return True
+    words_a, words_b = set(_WORD_RX.findall(a.description.lower())), set(_WORD_RX.findall(b.description.lower()))
+    if not words_a or not words_b:
+        return True
+    return len(words_a & words_b) / len(words_a | words_b) >= threshold
+
+
 _TRANSLIT = dict(zip(
     "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
     ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",

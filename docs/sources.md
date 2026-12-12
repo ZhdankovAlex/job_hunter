@@ -81,6 +81,11 @@ log and `banned_companies`, with remote Python vacancies now. It is not part of 
   EU Remote Jobs (sitemap, python/backend titles first, at most `euremotejobs_max_details` pages) and the monthly
   Hacker News "Who is hiring?" thread (Algolia API, `hn`).
   Russian-language boards: Habr Career and HireHi (disabled by default in `[sources].disabled`).
+  - Talanto (`talanto`, disabled by default): an aggregator of career pages, boards and Telegram channels. `/api/`
+    is disallowed by `robots.txt`, so the HTML of the search page `TALANTO_URL` is read: the `initialJobs` array of
+    the Next.js stream, `TALANTO_PAGE` (24) per page, up to `TALANTO_MAX_PAGES` (4) pages. Jobs with `is_locked`
+    (behind a subscription) are skipped; for fitting titles the job page is opened for the text and the original
+    post's address.
 - Company sites without a public ATS, as examples of adapters: Aiven (`aiven.io/careers/job.data`), Bolt, fin.dev,
   Gurtam, Rivian and Paychex (iCIMS Jibe JSON), 01.tech (disabled by default — remove a name from `[sources].disabled`
   to use it).
@@ -123,8 +128,11 @@ skips them for one run.
 
 `jobhunter/telegram.py` has parsers for several Russian-language channel formats (`PARSERS`): one post =
 one vacancy, digests split by "Apply" links, posts with a link to an ATS (the full text is then taken from the
-board), posts with a telegra.ph link (the text comes from `api.telegra.ph/getPage`), and others. Channels without
-their own parser use the generic one. Hosts in `[telegram].aggregator_hosts` get a liveness check of the link.
+board), posts with a telegra.ph link (the text comes from `api.telegra.ph/getPage`), and others. Also: `jobs404`
+(posts and digests), `cyithr` (free-format vacancies in Cyprus), `deffic_vacancies` / `vibecodingjob` / `jobscode`
+(free-form recruiter posts, `parse_freeform`) and `vibejobsru` (auto-posts of vibejobs.ru; for a fitting title the
+vibejobs.ru page is opened for the full text and the work format, `fill_vibejobs`). Channels without their own
+parser use the generic one. Hosts in `[telegram].aggregator_hosts` get a liveness check of the link.
 
 The result is the "Telegram channels" section of the report: `✅` first, then `❓`, by date. With
 `[filters].hide_russia_only = true`, posts where remote work is possible only from Russia are hidden.

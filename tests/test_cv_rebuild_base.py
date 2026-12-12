@@ -5,6 +5,7 @@ Chrome is not needed: render is replaced and puts a one-page PDF (pypdf); everyt
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
 from jobhunter import cvgen
@@ -86,3 +87,41 @@ def test_cv_settings_only_from_choices(tmp_path, use_settings, monkeypatch):
     assert market_check.cv_settings("cv/A_Backend_AI_CV.pdf")["names"] == ["Backend + AI"]
     # not from the list — compared with all [cv].files, a foreign path is not read
     assert market_check.cv_settings("../settings.toml")["files"] == ["cv/A_Backend_CV.pdf", "cv/A_Backend_AI_CV.pdf"]
+
+
+def test_api_rebuild_base(tmp_path, use_settings, fake_render):
+    import web.app as web
+
+    http = TestClient(web.app)
+    use_settings(cv={"files": [str(tmp_path / "Ivan_CV.pdf")], "names": []})
+    assert http.post("/api/cv/rebuild-base").status_code == 409  # nothing to rebuild
+    use_settings(cv={"files": [str(tmp_path / "Ivan_Backend_CV.pdf")], "names": ["Backend"]})
+    r = http.post("/api/cv/rebuild-base")
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["pdf"].startswith("/files/") and r.json()[0]["variant"] == "backend"
+    assert http.get("/cv").status_code == 200
+
+
+def test_api_rebuild_base_pdf_locked(tmp_path, use_settings, monkeypatch):
+    import web.app as web
+
+    def locked():
+        raise RuntimeError("A_Backend_CV.pdf is open in another program")
+    monkeypatch.setattr(cvgen, "rebuild_base_cvs", locked)
+    r = TestClient(web.app).post("/api/cv/rebuild-base")
+    assert r.status_code == 409 and "open in another program" in r.json()["detail"]
+
+
+REPORT = {"keywords": [{"name": "Python", "share": 90}, {"name": "Kafka", "share": 40}, {"name": "Go", "share": 5}],
+          "titles": [{"name": "Backend Engineer", "share": 50}, {"name": "Python Developer", "share": 30},
+                     {"name": "AI Engineer", "share": 20}]}
+
+
+def test_linkedin_check():
+    from jobhunter import market_check
+
+    r = market_check.linkedin_check(REPORT, "\n  Senior Backend Engineer | Python\nAbout: PostgreSQL, Redis.")
+    assert r["headline"] == "Senior Backend Engineer | Python"
+    assert {k["name"]: k["in_text"] for k in r["keywords"]} == {"Python": True, "Kafka": False, "Go": False}
+    assert r["missing"] == ["Kafka"]  # Go is below 10% and not listed as missing
+    assert r["missing_titles"] == ["Python Developer"]  # AI Engineer is another role, not a synonym

@@ -310,14 +310,19 @@ def _enrich_from_company_boards(tg_jobs, ats, lookups: dict | None = None) -> in
 
 
 def merge_duplicates(jobs):
-    """One vacancy (company + title) in several locations -> one row."""
-    merged: dict = {}
+    """One vacancy (company + title) in several locations -> one row.
+
+    Different IDs in the links and dissimilar texts are different vacancies (keys.same_posting), they are not merged.
+    """
+    merged: dict = {}  # (company, title) -> vacancies with this key that differ by same_posting
     for job in jobs:
         key = (keys.company_key(job.company), norm_name(job.title))
-        base = merged.get(key)
-        if base is None:
-            merged[key] = job
+        group = merged.setdefault(key, [])
+        i = next((n for n, j in enumerate(group) if keys.same_posting(j, job)), None)
+        if i is None:
+            group.append(job)
             continue
+        base = group[i]
         locations = list(dict.fromkeys(
             part.strip() for j in (base, job) for part in j.location.split(";") if part.strip()
         ))
@@ -327,11 +332,11 @@ def merge_duplicates(jobs):
         extra = base.extra or job.extra
         geo_fields = (best.location_check, best.reloc_country, best.reloc_type, best.reloc_quote)
         if ((job.posted and job.posted.timestamp()) or 0) > ((base.posted and base.posted.timestamp()) or 0):
-            merged[key] = base = job
+            group[i] = base = job
         base.location = "; ".join(locations)
         base.sources, base.extra = sources, extra
         base.location_check, base.reloc_country, base.reloc_type, base.reloc_quote = geo_fields
-    return list(merged.values())
+    return [job for group in merged.values() for job in group]
 
 
 def main():

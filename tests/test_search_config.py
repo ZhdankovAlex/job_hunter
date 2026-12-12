@@ -128,3 +128,25 @@ def test_settings_section(files):
         search_config.save_section("cv", "")
     search_config.save_section("boards", "")
     assert "boards" not in tomllib.loads(config.SETTINGS_FILE.read_text(encoding="utf-8"))
+
+
+def test_search_page_and_api(files, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import web.app as web
+
+    monkeypatch.setattr(config, "JOBS_ARCHIVE_DIR", files / "jobs")  # skill shares without a report archive
+    client = TestClient(web.app)
+    page = client.get("/search")
+    assert page.status_code == 200 and 'data-tab="companies"' in page.text and "[boards]" in page.text
+    r = client.post("/api/search/companies", json={"name": "Zeta", "score": 1, "industries": ["fintech"]})
+    assert r.status_code == 201 and r.json()["industries"] == ["fintech"]
+    assert client.post("/api/search/companies", json={"name": "zeta"}).status_code == 409
+    assert client.put("/api/search/companies/Nope", json={"name": "Nope"}).status_code == 404
+    assert client.post("/api/search/companies", json={"name": "Eta", "industries": ["x"]}).status_code == 422
+    assert client.delete("/api/search/companies/Zeta").status_code == 204
+    assert client.put("/api/search/staffing", json={"text": "re: ("}).status_code == 422
+    assert client.put("/api/search/settings", json={"values": {"top_limit": 50}}).json()["file"] == "settings.toml"
+    assert client.put("/api/search/settings", json={"values": {"cv": "x"}}).status_code == 422
+    assert client.put("/api/search/settings/nope", json={"toml": ""}).status_code == 404
+    assert client.put("/api/search/settings/boards", json={"toml": "[boards]\nx = 1\n"}).status_code == 422

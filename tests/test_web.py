@@ -430,3 +430,59 @@ def test_pipeline_layout(client) -> None:
     assert page.index('id="stages"') < page.index('class="pf-tabs"') < page.index('id="feed"')
     for id_ in ("now", "skip-btn", "tiles", "kinds", "rejects", "errors-box"):
         assert f'id="{id_}"' in page
+
+
+def test_today_layout_like_prototype(client, monkeypatch, tmp_path):
+    """Today: the header with "Start a run" and "Review new", the next step, two tiles and the rank strip,
+    strong vacancies on the left, calls and silent companies on the right; the run block is a compact strip."""
+    http, _, jobs = client
+    (jobs / "2026-11-30.json").write_text(json.dumps([
+        {"company": "Acme", "fit": 91, "title": "Senior Backend Engineer", "url": "https://example.com/a",
+         "location": "Remote"}]), encoding="utf-8")
+    page = http.get("/today").text
+    assert 'class="page-head"' in page and 'href="/reports?file=jobs_2026-11-30.html"' in page
+    assert page.count('class="tile kpi"') == 2
+    # gamification is one link strip to Progress: rank, streak, XP to the next one
+    strip = page.split('class="card rank-strip"', 1)[1].split("</section>", 1)[0]
+    assert "XP" in strip
+    assert len(re.findall(r'<a [^>]*href="/progress"', strip)) == 1
+    assert "Senior Backend Engineer" in page and 'href="https://example.com/a"' in page
+    assert 'id="calls"' in page
+    for id_ in ("run-strip", "headline", "overall-fill", "overall-pct", "overall-eta", "stop-btn", "script", "subline"):
+        assert f'id="{id_}"' in page
+    assert 'href="/pipeline"' in page and "http://127.0.0.1" not in page  # the step links are relative
+
+
+def test_nav_counter_shows_companies_in_process(client, monkeypatch) -> None:
+    """Applications in the menu shows the number of companies with stages or an offer; zero is hidden."""
+    from types import SimpleNamespace
+
+    from jobhunter import applications_report as ar
+    http, web, _ = client
+    items = [("acme", None, ar.ACTIVE, ""), ("globex", None, ar.OFFER, ""), ("initech", None, ar.REJECTED, "")]
+    monkeypatch.setattr(ar, "StatusIndex", lambda: SimpleNamespace(items=items))
+    assert '<span class="nav-count nav-label">2</span>' in http.get("/today").text
+    web.cache.WEB_CACHE_FILE.unlink()  # the disk cache too: otherwise the page takes the previous counter
+    web.cache._memory_cache.clear()
+    monkeypatch.setattr(ar, "StatusIndex", lambda: SimpleNamespace(items=items[2:]))
+    assert 'class="nav-count' not in http.get("/today").text
+
+
+def test_pipeline_layout_like_prototype(client) -> None:
+    """Pipeline: the header with the last run and start buttons, stages as a strip above the tabs
+    log / where vacancies come from / what is dropped."""
+    from jobhunter import progress
+    http, _, _ = client
+    page = http.get("/pipeline").text
+    progress.PROGRESS_FILE.write_text(json.dumps({"started": "2026-12-10T12:16:21"}), encoding="utf-8")
+    page = http.get("/pipeline").text
+    head = page.split('class="page-head"', 1)[1].split("</header>", 1)[0]
+    assert "10.12 12:16" in head
+    for part in ('data-run="all"', 'data-run="main"', 'data-run="applications"', 'id="stop-btn"', 'href="/search"'):
+        assert part in head
+    assert page.index('class="skip-opts"') > page.index("</header>")
+    assert [page.index(f'data-pane="{name}"') for name in ("log", "src", "drop")] == sorted(
+        page.index(f'data-pane="{name}"') for name in ("log", "src", "drop"))
+    assert page.index('id="stages"') < page.index('class="pf-tabs"') < page.index('id="feed"')
+    for id_ in ("now", "skip-btn", "tiles", "kinds", "rejects", "errors-box"):
+        assert f'id="{id_}"' in page

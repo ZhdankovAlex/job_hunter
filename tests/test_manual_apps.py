@@ -4,6 +4,7 @@ import tomllib
 from datetime import datetime
 
 import pytest
+from fastapi.testclient import TestClient
 
 from jobhunter import config, mail, manual_apps
 
@@ -124,3 +125,37 @@ def test_crlf_file_stays_crlf(manual):
     manual_apps.delete_event(*REF)
     raw = manual.read_bytes()
     assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+
+
+def test_blank_company_rejected_by_schema():
+    """Spaces instead of a name are an empty company too, and the schema must say so: otherwise schemathesis (ST202)
+    fails when it gets an unexplained 422 from the handler on valid data."""
+    from pydantic import ValidationError
+
+    from web.models import ApplicationEvent, EventRef
+
+    with pytest.raises(ValidationError, match="company"):
+        ApplicationEvent(company=" \t", kind="offer")
+    with pytest.raises(ValidationError, match="company"):
+        EventRef(company=" ", date="2026-01-15T14:00:00", kind="interview")
+    assert ApplicationEvent(company=" Acme ", kind="offer").company == " Acme "
+
+
+def test_api_edit_and_delete_rebuild_page(manual, monkeypatch):
+    import applications
+    import web.app as web
+    built = []
+    monkeypatch.setattr(applications, "build_page", lambda: built.append(1))
+    http = TestClient(web.app)
+    ref = dict(zip(("company", "date", "kind"), REF, strict=True))
+    got = http.get("/api/applications/events", params=ref).json()
+    assert got["note"] and got["source"]
+    event = {**{k: got[k] for k in ("company", "kind", "note", "url", "source")}, "title": "Backend Engineer"}
+    r = http.put("/api/applications/events", json={"ref": ref, "event": event})
+    assert r.status_code == 200 and r.json()["title"] == "Backend Engineer"
+    assert http.delete("/api/applications/events", params=ref).status_code == 204
+    assert http.delete("/api/applications/events", params=ref).status_code == 404
+    assert http.get("/api/applications/events", params=ref).status_code == 404
+    assert built == [1, 1]
+    r = http.post("/api/applications/events", json={"company": "Acme", "kind": "applied", "title": "Platform Engineer"})
+    assert r.status_code == 201 and r.json()["title"] == "Platform Engineer"

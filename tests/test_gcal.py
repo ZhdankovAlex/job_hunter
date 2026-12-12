@@ -3,7 +3,9 @@ import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 
+import web.app as web
 from jobhunter import config, gcal, mail, manual_apps
 from tests.conftest import RouteHttp
 
@@ -15,6 +17,7 @@ def files(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GCAL_CACHE_FILE", tmp_path / "gcal_events.json")
     monkeypatch.setattr(config, "MAIL_CACHE_FILE", tmp_path / "mail_cache.json")
     monkeypatch.setattr(config, "MIN_INTERVAL", 0)
+    monkeypatch.setattr(web, "application_companies", lambda: ["Acme", "Globex"])
 
 
 def _soon(hours: int = 48) -> datetime:
@@ -24,6 +27,10 @@ def _soon(hours: int = 48) -> datetime:
 def _add(company: str = "Acme", hours: int = 48) -> dict:
     return manual_apps.add_event(company, "interview", "tech screen", "https://example.com/job", when=_soon(hours),
                                  title="Python Developer")
+
+
+def _ref(event: dict) -> dict:
+    return {"company": event["company"], "date": event["date"], "kind": event["kind"]}
 
 
 def test_draft_shows_local_and_utc_time():
@@ -243,3 +250,99 @@ def test_revoked_token_is_not_a_crash():
         gcal.Calendar(Revoked(lambda *a: "{}")).events(now, now + timedelta(days=1))
     with pytest.raises(gcal.CalendarError, match="did not answer"):
         gcal.Calendar(Offline(lambda *a: "{}")).events(now, now + timedelta(days=1))
+
+
+def test_web_preview_then_create(monkeypatch):
+    """Preview changes nothing; creation writes to the calendar, a second time is 409; without access 409."""
+    event = _add()
+    client = TestClient(web.app)
+    r = client.post("/api/calendar/preview", json={**_ref(event), "minutes": 30})
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"] == "Acme: tech screen (Python Developer)" or r.json()["summary"].startswith("Acme")
+    assert r.json()["existing"] == ""
+    assert client.post("/api/calendar/events", json=_ref(event)).status_code == 409  # not connected
+
+    created: list = []
+
+    def route(method, url, data):
+        if method == "POST":
+            created.append(data)
+            return json.dumps({"id": "e1", "htmlLink": "https://calendar/e1"})
+        return json.dumps({"items": [{"id": "e1", "htmlLink": "https://calendar/e1"}] if created else []})
+    config.GCAL_TOKEN_FILE.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(gcal, "session", lambda: RouteHttp(route))
+    r = client.post("/api/calendar/events", json={**_ref(event), "summary": "Acme call", "minutes": 90})
+    assert r.status_code == 201, r.text
+    assert r.json() == {"id": "e1", "link": "https://calendar/e1"}
+    assert created[0]["summary"] == "Acme call"
+    assert client.post("/api/calendar/events", json=_ref(event)).status_code == 409  # already created
+    assert client.post("/api/calendar/preview", json=_ref(event)).json()["existing"] == "https://calendar/e1"
+    assert len(created) == 1
+
+
+def test_web_upcoming_and_status(monkeypatch):
+    _add()
+    client = TestClient(web.app)
+    assert client.get("/api/calendar").json() == {"connected": False, "can_login": config.GMAIL_CLIENT_FILE.exists()}
+    r = client.get("/api/calendar/upcoming")
+    assert r.status_code == 200 and len(r.json()["items"]) == 1 and not r.json()["connected"]
+    config.GCAL_TOKEN_FILE.write_text("{}", encoding="utf-8")
+
+    def revoked():
+        raise gcal.NotConnected("calendar access was revoked")
+    monkeypatch.setattr(gcal, "session", revoked)
+    r = client.get("/api/calendar/upcoming")
+    assert "revoked" in r.json()["error"] and len(r.json()["items"]) == 1
+
+
+def test_web_connect_without_client(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "GMAIL_CLIENT_FILE", tmp_path / "nope.json")
+    assert TestClient(web.app).post("/api/calendar/connect").status_code == 409
+
+
+def test_web_agenda_copy_refresh_and_errors(monkeypatch):
+    """GET reads the local copy; POST without a connection answers with the reason; with one it downloads and saves;
+    a Google error shows next to the old copy. A period before today or longer than a year is rejected."""
+    client = TestClient(web.app)
+    assert client.get("/calendar").status_code == 200
+    r = client.get("/api/calendar/agenda")
+    assert r.status_code == 200 and r.json()["items"] == [] and r.json()["fetched"] == ""
+    r = client.post("/api/calendar/agenda")
+    assert r.status_code == 200 and "not connected" in r.json()["error"]
+
+    config.GCAL_TOKEN_FILE.write_text("{}", encoding="utf-8")
+    items = [_item(1, summary="Call with Globex"), _item(2, summary="Dentist"),
+             _item(3, summary="Interview", extendedProperties={"private": {gcal.PROP: "Acme|2026-12-08T10:00|interview"}})]
+    monkeypatch.setattr(gcal, "session", lambda: RouteHttp(lambda *a: json.dumps({"items": items})))
+    r = client.post("/api/calendar/agenda", params={"start": "2026-12-01", "end": "2026-12-08"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["connected"] and body["error"] == "" and body["fetched"]
+    assert [i["company"] for i in body["items"]] == ["Globex", "", "Acme"]
+    assert body["start"] <= "2026-12-01"
+    assert client.get("/api/calendar/agenda").json()["items"] == body["items"]  # the same from disk
+
+    monkeypatch.setattr(gcal, "session", lambda: RouteHttp(lambda *a: (500, "{}")))
+    r = client.post("/api/calendar/agenda")
+    assert "HTTP 500" in r.json()["error"] and len(r.json()["items"]) == 3
+    assert client.post("/api/calendar/agenda", params={"start": "2026-12-08", "end": "2026-12-01"}).status_code == 422
+    assert client.post("/api/calendar/agenda", params={"start": "2020-01-01"}).status_code == 422
+    assert client.post("/api/calendar/agenda", params={"end": "2026-13-45"}).status_code == 422
+    assert client.post("/api/calendar/agenda", params={"end": "0"}).status_code == 422  # not unix time
+
+
+def test_calendar_in_nav_between_applications_and_progress():
+    pages = [key for key, _, _ in dict((s[0], s[3]) for s in web.NAV)["responses"]]
+    assert pages == ["applications", "calendar", "progress"]
+
+
+def test_web_agenda_prep_link(monkeypatch):
+    """A link to the preparation for the nearest call comes with the agenda: company, stage and vacancy link from the event."""
+    event = _add("Acme")
+    start = _soon().astimezone()
+    config.GCAL_CACHE_FILE.write_text(json.dumps({"fetched": "", "start": "", "end": "", "items": [
+        _agenda_item("Acme interview", start=start.isoformat(), end=(start + timedelta(hours=1)).isoformat())]}),
+        encoding="utf-8")
+    prep = TestClient(web.app).get("/api/calendar/agenda").json()["prep"]
+    assert prep["company"] == "Acme" and prep["stage"] == "screening" and event["company"] == "Acme"
+    assert prep["link"].startswith("/prep?company=Acme&stage=") and "url=https%3A%2F%2Fexample.com%2Fjob" in prep["link"]
