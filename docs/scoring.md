@@ -14,8 +14,12 @@
 5. `🎯 Top N by relevance` — the best by score (`top_limit`, `top_per_company`).
 6. Appendix: ✅, ❓, 🌍 by country, groups by company priority, Telegram, staffing, local language, rejected.
 
-The HTML report (`reports/latest.html`) is one table with the same data, filters (new, top, ✅, Fit ≥ 80%,
-priority companies, salary, relocation, check), sorting and a search box.
+The HTML report (`reports/latest.html`) is a narrow table (Fit, role, company, format, date) with the same data,
+a search box, a "Show" select (all, new, top, priority companies, confirmed, full match, salary ≥ threshold,
+relocation, check) and a Fit threshold (≥ 80, ≥ 60); a click on a header sorts. Long country lists in "Format" are
+shortened (from 50 countries — "Worldwide"). The preview of the selected vacancy on the right has the title link,
+the marks about your applications, the "Applied" button, "Why this Fit" and collapsed details (geo, salary, grade,
+source, score); it works when the file is opened from disk.
 
 ## Order: categories
 
@@ -25,7 +29,7 @@ skill gaps goes above an old perfect match — a fresh one has a better chance o
 without a date counts as "up to a month". Right after the category comes money: a vacancy whose stated range
 is entirely below `[salary] min_monthly_eur` goes to the end of its category (0 — no threshold).
 
-Categories: 1) Backend, 2) ML / AI, 3) DevOps / platform (including roles that are operations by text),
+The category is not shown in the report — it only sets the order. Categories: 1) Backend, 2) ML / AI, 3) DevOps / platform (including roles that are operations by text),
 4) other — full-stack, frontend, data / analytics and vacancies whose key stack is not in the CV.
 
 ## Relevance score
@@ -33,7 +37,7 @@ Categories: 1) Backend, 2) ML / AI, 3) DevOps / platform (including roles that a
 `profile.toml` has the skills from your CV (name, weight, pattern) and adjustments in `[scoring]`: Python /
 Backend / PostgreSQL in the title, product vs platform, company priority from `companies.txt`
 (`company_priority_per_point`), location, primary language, experience, Fit. Skills and weights can also be
-changed on the "Skills" page of the web UI (saved to `profile_overrides.json` on top of `profile.toml`).
+changed on the "Search" page of the web UI, tab "Scoring skills" (saved to `profile_overrides.json` on top of `profile.toml`).
 
 ## CV matching
 
@@ -55,8 +59,9 @@ except Django" does not make Django a gap. Fit = 85% × share of covered key ski
 dictionary also count: a capitalised word in the middle of a sentence that appears 3+ times or is in the title
 is a key skill (except the company, generic words from `_GENERIC_TERMS` — industries such as Sports or Betting
 included —, field labels like "Industry: …" or "Location: …" and what your CV has). Minus 15 for each
-mismatch and 3 for a partial match. In HTML — a "Fit %" bar (green from 85, light green from 70, yellow from 50,
-red below; hover for the breakdown) and the "Fit ≥ 80%" filter.
+mismatch and 3 for a partial match. In HTML — a Fit badge (green from 80, `html_report.FIT_HI`; yellow from 60,
+`FIT_MID`; grey below), the Fit threshold filter and the "Why this Fit" block in the preview: matched (key and
+nice-to-have), not in the CV (key), a plus (nice-to-have), caveats (mismatches and partial matches) and which CV.
 
 ## Salary ranges
 
@@ -69,7 +74,7 @@ company's offer. Amounts in roubles and tenge count as monthly unless the text s
 
 ### levels.fyi: country median
 
-The second line in the salary column (HTML) and the "📊" mark (Markdown): "levels.fyi, Germany: median ≈
+In the details of the preview (HTML) and as the "📊" mark (Markdown): "levels.fyi, Germany: median ≈
 €5.9K/month, 25–75%: €4.6K–7.2K", with a link (`jobhunter/levels.py`).
 
 - The country comes from the vacancy location (`levels.LOCATIONS`). "Remote Europe / EU / CET" — Europe as a
@@ -84,9 +89,7 @@ The second line in the salary column (HTML) and the "📊" mark (Markdown): "lev
 
 The vacancy grade (`salary.grade`) comes from the title (junior / middle / senior / lead). If the title has none,
 it comes from the required experience ("1–3 years", "5+ years of experience"): up to 1 year — junior, 2–3 — middle,
-4–7 — senior, 8+ — lead. The HTML report has a "Grade" column, and the salary estimate is taken for that grade.
-
-Instead of matched skills the HTML shows "Missing": required skills first, then nice-to-have ones.
+4–7 — senior, 8+ — lead. The grade is in the details of the preview, and the salary estimate is taken for that grade.
 
 ## Applications in the report
 

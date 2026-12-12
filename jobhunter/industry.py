@@ -28,6 +28,12 @@ LABELS = {
 }
 THRESHOLD = 2
 
+
+def labels_text(industries: Iterable[str]) -> str:
+    """The vacancy's industries, comma-separated, for the "Industry" column; "Other" is not written, empty — "—"."""
+    return ", ".join(LABELS.get(ind, ind) for ind in industries if ind != "other") or "—"
+
+
 # patterns: (regex, weight); regexes without flags — re.I is added when they are compiled
 _RULES: dict[str, list[tuple[str, int]]] = {
     "igaming": [

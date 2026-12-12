@@ -79,6 +79,51 @@ def test_relocatesme_short_line_and_ads():
     assert parse("relocatesme", "<b>Курс по IELTS со скидкой</b><br/>Записывайтесь!") == []
 
 
+def test_jobs404_post():
+    raw = ("Senior Python Developer (Payments) в Acme<br/><br/>Удалённо, Португалия. Контракт на 6+ месяцев<br/><br/>"
+           "Требования: 6+ лет, Python, PostgreSQL<br/><br/>Стек: Python, Django, Celery<br/><br/>"
+           'Acme <a href="https://acme.example/">⟶</a> - платёжная платформа.<br/><br/>'
+           'Откликнуться тут <a href="https://acme.example/careers/436">ссылка</a><br/><br/>'
+           '#python <a href="?q=%23python">#</a>')
+    (job,) = parse("jobs404", raw)
+    assert (job.title, job.company) == ("Senior Python Developer (Payments)", "Acme")
+    assert job.location == "Remote, Португалия" and job.salary == ""  # «6+ месяцев» is not a salary range
+    assert job.url == "https://acme.example/careers/436"  # the apply link, not the company site
+    assert "Django" in job.text and job.full_text
+
+
+def test_jobs404_worldwide_salary_and_office():
+    raw = ("Senior Backend Engineer в Acme<br/>Fully Remote, из любой страны. €150–190K плюс опцион<br/>"
+           'Откликнуться тут <a href="https://jobs.example/acme/1">ссылка</a>')
+    (job,) = parse("jobs404", raw)
+    assert job.location == "Remote, worldwide" and job.salary == "€150–190K плюс опцион"
+    raw = ("Staff Software Engineer в Acme<br/>Лиссабон, Португалия. Гибрид, офис в старом городе<br/>"
+           "Вилка: €8 000–9 000 gross в месяц<br/>"
+           'Откликнуться тут <a href="https://updatecv.example/jobs?job=2">ссылка</a>')
+    (job,) = parse("jobs404", raw)
+    assert job.location == "Лиссабон, Португалия, hybrid"
+    assert job.salary == "€8 000–9 000 gross в месяц"
+    raw = ("QA Engineer в Acme<br/>Удалённо, из любой страны ЕС<br/>"
+           'Откликнуться тут <a href="https://jobs.example/acme/5">ссылка</a>')
+    assert parse("jobs404", raw)[0].location == "Remote, ЕС"
+
+
+def test_jobs404_digest_and_ads():
+    raw = ("Подборка свежих REMOTE-вакансий в зарубежных IT-компаниях<br/><br/>💎 Разработка и QA<br/><br/>"
+           '• Senior Backend Engineer (Python) в Acme <a href="https://jobs.example/acme/7">⟶</a><br/>'
+           '• QA Engineer в Globex <a href="https://jobs.example/globex/3/apply">⟶</a> (Испания)<br/>')
+    first, second = parse("jobs404", raw)
+    assert (first.title, first.company, first.location) == ("Senior Backend Engineer (Python)", "Acme", "Remote")
+    assert first.url == "https://jobs.example/acme/7" and not first.full_text
+    assert (second.company, second.location) == ("Globex", "Remote, Испания")
+    assert parse("jobs404", "Проверим ваше резюме перед откликом!<br/>Пишите @cv_bot") == []
+
+
+def test_jobs404_long_digest_line_is_fast():
+    """A digest line «• x в x в …» without a link: a regex on it backtracked for minutes."""
+    assert parse("jobs404", "Подборка<br/>• " + "x в " * 30000) == []
+
+
 def test_jtbl_domain_instead_of_company():
     raw = ("<b>Python Developer в Fintech</b><br/>#python #remote<br/>Требования: Python, Kafka<br/>"
            "Локация: 📍удалённо из любой точки мира<br/>Контакт для отклика: @fintech_hr")
@@ -138,6 +183,160 @@ def test_opento_digest():
     assert a.salary.startswith("Salary: €5000") and a.url == "https://wantapply.com/a?x=1&utm=tg"
     assert (b.title, b.company) == ("Middle+ / Senior Backend Engineer", "Beta")  # "/" inside the title
     assert not a.full_text  # a digest: the post has only a line about the vacancy
+
+
+def _tags(*names):
+    return " ".join(f'<a href="?q=%23{n}">#{n}</a>' for n in names) + "<br/><br/>"
+
+
+def test_cyithr_title_line_and_fields():
+    # title as the first line, place at the end: «… на Кипр (гибрид)»
+    (a,) = parse("cyithr", _tags("vacancy", "python", "Cyprus") + "Ищем Product Engineer (Python) на Кипр (гибрид)"
+                 "<br/><br/>Мы — продуктовая компания.<br/>Зарплата: 5000–6000 € net<br/>Резюме: @acme_hr")
+    assert (a.title, a.company) == ("Product Engineer (Python)", "—")
+    assert a.location == "Cyprus, hybrid" and a.salary.startswith("Зарплата") and a.contact == "@acme_hr"
+    # «Title в Company», the format on the next line
+    (b,) = parse("cyithr", _tags("vacancy", "remote") + "Head of Backend в Acme<br/>Удаленно, full-time, Европа")
+    assert (b.title, b.company) == ("Head of Backend", "Acme") and "remote" in b.location
+    # fields «Должность / Локация / Компания»
+    (c,) = parse("cyithr", _tags("vacancy") + "Должность: Fullstack Developer (React / Python)<br/>"
+                 "Локация: Office (Cyprus, Limassol)<br/>Компания: НДА")
+    assert (c.title, c.company, c.location) == ("Fullstack Developer (React / Python)", "НДА", "Cyprus, onsite")
+
+
+def test_cyithr_company_in_place_line_and_intro():
+    # the company comes from the place line; bold Unicode -> plain letters
+    (a,) = parse("cyithr", _tags("vacancy") + "🚀 𝗦𝗲𝗻𝗶𝗼𝗿 Backend Engineer<br/>📍 ACME LIMITED | Лимассол, Кипр | Офис")
+    assert (a.title, a.company, a.location) == ("Senior Backend Engineer", "ACME LIMITED", "Cyprus, onsite")
+    # a long intro first: the title is below, requirement lines are not taken
+    intro = "Привет! " + "Мы растём и расширяем команду, " * 4
+    (b,) = parse("cyithr", f"{intro}<br/>3+ years of Python experience<br/>Python Developer<br/>📍 Poland / Cyprus")
+    assert b.title == "Python Developer" and b.location == "Cyprus, Poland"
+
+
+def test_cyithr_long_text_is_fast():
+    import time
+
+    start = time.perf_counter()
+    parse("cyithr", "x" * 100_000 + "<br/>📍 " + "A" * 100_000)
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("channel", ["deffic_vacancies", "vibecodingjob", "jobscode"])
+def test_freeform_glued_fields(channel):
+    # the «Компания:» field is glued to the title, the format is in «Локация:» and a hashtag
+    raw = (_tags("ищу", "python", "удаленка") + "<b>Fullstack Developer (Python / FastAPI + React)</b>Компания: Acme<br/>"
+           "Локация: Удалённо (фокус на EU)<br/>Зарплата: $2 000 – 3 000 / мес.<br/>Контакты для отклика: @acme_hr")
+    (job,) = parse(channel, raw)
+    assert (job.title, job.company, job.location) == ("Fullstack Developer (Python / FastAPI + React)", "Acme", "remote")
+    assert job.salary.startswith("$2 000") and job.contact == "@acme_hr"
+
+
+def test_freeform_company_and_role_block():
+    # «💼 Компания и роль», then «- Acme — Title»; the format as a heading and the line below
+    raw = (_tags("вакансия", "python") + "💼 Компания и роль<br/>- Acme — Старший разработчик Python<br/>"
+           "- Опыт работы: 3–6 лет<br/>📍 Формат работы<br/>Можно удалённо")
+    (job,) = parse("deffic_vacancies", raw)
+    assert (job.title, job.company, job.location) == ("Старший разработчик Python", "Acme", "remote")
+    # company and role on two lines
+    (b,) = parse("deffic_vacancies", "💼 Компания и роль<br/>Beta<br/>Senior Python Developer (Django)<br/>Формат: гибрид")
+    assert (b.title, b.company, b.location) == ("Senior Python Developer (Django)", "Beta", "hybrid")
+
+
+def test_freeform_title_line_prefix_and_body_format():
+    # «We’re looking for a …»: the title without the tail of the phrase, the format as a line of the text
+    raw = ("#jobopening #python<br/>We’re looking for a Senior Python Engineer to join an international fintech."
+           "<br/>Work format: Remote (UTC+2 to UTC+4) time zones.<br/>English: C1")
+    (job,) = parse("deffic_vacancies", raw)
+    assert (job.title, job.location) == ("Senior Python Engineer", "remote")
+    # «Title в «Company»», fields with a dash
+    (b,) = parse("vibecodingjob", "Python Backend Developer (AI Agents) в «Глобекс»<br/>Формат: удалённо")
+    assert (b.title, b.company) == ("Python Backend Developer (AI Agents)", "Глобекс")
+    (d,) = parse("deffic_vacancies", "🔆Должность -  Разработчик Python, Senior<br/>🔶Компания - Acme<br/>Удалённо")
+    assert (d.title, d.company, d.location) == ("Разработчик Python, Senior", "Acme", "remote")
+    # «Title · Remote», «Title — Company»
+    (e,) = parse("jobscode", "#vacancy<br/>Backend Engineer (Python) · Remote<br/>Мы — продуктовая команда")
+    assert (e.title, e.location) == ("Backend Engineer (Python)", "remote")
+    (f,) = parse("jobscode", "QA Automation Engineer (Python) — Acme<br/>📍 Ереван | гибрид")
+    assert (f.title, f.company, f.location) == ("QA Automation Engineer (Python)", "Acme", "Ереван, hybrid")
+
+
+def test_freeform_skips_resumes_and_posts_without_role():
+    assert parse("vibecodingjob", _tags("резюме", "python") + "Senior Python Developer<br/>Ищу удалённую работу") == []
+    assert parse("jobscode", "#новости<br/>Итоги года на рынке IT<br/>Рассказываем, что изменилось") == []
+
+
+def test_freeform_long_text_is_fast():
+    import time
+
+    start = time.perf_counter()
+    parse("deffic_vacancies", "Python Developer<br/>" + "x" * 100_000 + "<br/>Компания: " + "A" * 100_000)
+    parse("deffic_vacancies", "Ищем" + " Python Developer" * 6_000 + "<br/>📍 " + "в" * 100_000)
+    assert time.perf_counter() - start < 1
+
+
+_VJ_URL = "https://vibejobs.ru/jobs/senior-python-acme-0a1b2c3d"
+
+
+def _vj_post(title, place, pay="По договорённости"):
+    emoji = '<i class="emoji" style="x"><b>{}</b></i>'
+    return (f"<b>{title}</b><br/><br/>{emoji.format('🏢')} Acme<br/>{emoji.format('💰')} {pay}<br/>"
+            f"{emoji.format('📍')} {place}<br/><br/>Acme делает платежи. Стек: Python…<br/><br/>"
+            f'<a href="?q=%23Python">#Python</a><br/><br/>'
+            f'<a href="{_VJ_URL}?utm_source=telegram&amp;amp;utm_medium=social">Подробнее и откликнуться →</a>')
+
+
+def test_vibejobs_post():
+    (job,) = parse("vibejobsru", _vj_post("Senior Python-разработчик", "Удаленка - Онлайн", "250 000–300 000 ₽"))
+    assert (job.title, job.company, job.location, job.salary) == (
+        "Senior Python-разработчик", "Acme", "remote", "250 000–300 000 ₽")
+    assert job.url == _VJ_URL and not job.full_text
+    (b,) = parse("vibejobsru", _vj_post("Backend Engineer", "Не указано", "481 300–574 300 $"))
+    assert b.location == "" and b.salary == ""  # hundreds of thousands of dollars do not go into the salary base
+    assert parse("vibejobsru", "<b>Дайджест недели</b><br/>Без ссылки на вакансию") == []
+
+
+def _vj_page(location_type="", fmt="Офис", place="Дубай, ОАЭ"):
+    import json
+
+    posting = {"@type": "JobPosting", "title": "Senior Python Developer", "description":
+               "<p>Python, FastAPI, PostgreSQL. Full-time. Поддержка релокации.</p>",
+               "hiringOrganization": {"@type": "Organization", "name": "Acme"}}
+    if location_type:
+        posting["jobLocationType"] = location_type
+    return (f'<script type="application/ld+json">{json.dumps(posting, ensure_ascii=False)}</script>'
+            f'<div class="facts"><div><small>Формат</small><b>{fmt}</b></div>'
+            f'<div><small>Локация</small><b>{place}</b></div></div>')
+
+
+def test_fill_vibejobs_reads_text_and_place():
+    (job,) = parse("vibejobsru", _vj_post("Senior Python Developer", "Не указано"))
+    tg.fill_vibejobs(FakeHttp({_VJ_URL: _vj_page()}), job)
+    assert job.full_text and "FastAPI" in job.text and job.location == "Дубай, ОАЭ, onsite"
+    (remote,) = parse("vibejobsru", _vj_post("Senior Python Developer", "Не указано"))
+    tg.fill_vibejobs(FakeHttp({_VJ_URL: _vj_page("TELECOMMUTE", "Удаленка", "Не указана")}), remote)
+    assert remote.location == "remote"
+    (gone,) = parse("vibejobsru", _vj_post("Senior Python Developer", "Не указано"))
+    tg.fill_vibejobs(FakeHttp({}), gone)  # a 404 page leaves the post as it was
+    assert not gone.full_text and gone.location == ""
+
+
+def test_collect_opens_vibejobs_page_only_when_needed(monkeypatch, tmp_path, use_settings):
+    """The vibejobs.ru page is opened for a fitting title without a place; not for another role or an office."""
+    from jobhunter import progress
+
+    monkeypatch.setattr(progress, "PROGRESS_FILE", tmp_path / "progress.json")
+    use_settings(telegram={"channels": ["vibejobsru"]})
+    posts = [
+        (1, WHEN, _vj_post("Senior Python Developer", "Не указано"), False),
+        (2, WHEN, _vj_post("Frontend-разработчик React", "Не указано").replace("0a1b2c3d", "ffff"), False),
+        (3, WHEN, _vj_post("Python-разработчик", "Тбилиси").replace("0a1b2c3d", "eeee"), False),
+    ]
+    monkeypatch.setattr(tg, "fetch_posts", lambda http, channel, cutoff: posts)
+    http = FakeHttp({_VJ_URL: _vj_page("TELECOMMUTE", "Удаленка", "Не указана")})
+    jobs, _ = tg.collect(http)
+    assert http.calls == [_VJ_URL]
+    assert [(j.title, j.location, j.full_text) for j in jobs] == [("Senior Python Developer", "remote", True)]
 
 
 def test_fetch_posts_reads_page_and_cutoff():

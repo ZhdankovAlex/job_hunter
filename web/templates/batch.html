@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Package · job-hunter{% endblock %}
+{% block content %}
+{% set lead %}Report vacancies with Fit ≥ {{ fit_min }}%, a Python / backend role, not “office only”: the CV and a short
+  letter are built from <code>cv/base.toml</code>, nothing is invented. The best by Fit come first. You apply
+  yourself; “Sent” records the application in the journal.{% endset %}
+{% call ui.page_head("Application package", lead=lead, ctx="CVs and letters for several vacancies at once") %}
+  <div class="page-actions">
+    {% if days %}
+    <form method="get" action="/batch">
+      <select name="day" aria-label="Report" onchange="this.form.submit()">
+        {% for d in days[:14] %}<option value="{{ d }}" {{ "selected" if d == day }}>{{ d|ddmm }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+    <span class="status" id="batch-status" role="status"></span>
+    {% if items %}<button class="primary" type="button" id="build-all">Build all</button>{% endif %}
+  </div>
+{% endcall %}
+
+{% if items %}
+{#- filters in one line; the browser remembers the choice (batch.js) -#}
+{% set inds = {} %}{% for i in items %}{% for c in i.industries %}{% set _ = inds.update({c: inds.get(c, 0) + 1}) %}{% endfor %}{% endfor %}
+<div class="row batch-filters">
+  <label class="check small muted">Industry
+    <select data-filter="ind">
+      <option value="*">all</option>
+      {% for code, n in inds|dictsort(by='value', reverse=true) %}<option value="{{ code }}">{{ industry_labels.get(code, code) }} · {{ n }}</option>{% endfor %}
+    </select>
+  </label>
+  <div class="toggles" data-filter="sent" role="group" aria-label="Sent">
+    <span class="small muted">Application</span>
+    <button type="button" class="on" data-value="*">all</button>
+    <button type="button" data-value="todo">not applied yet</button>
+  </div>
+  <span class="small muted num push" id="batch-count"></span>
+</div>
+{% endif %}
+<section class="card">
+  {% if items %}
+  <div class="table-wrap">
+  <table class="data batch" id="batch" data-day="{{ day }}">
+    <thead><tr><th><input type="checkbox" id="pick-all" aria-label="Select all"></th><th class="num">Fit</th><th>Vacancy</th>
+      <th>Company</th><th>Location</th><th>Documents</th><th></th></tr></thead>
+    <tbody>
+      {% for i in items %}
+      {% set where = (i.location or "not specified") ~ (" · remote" if i.remote and "remote" not in i.location|lower else "") %}
+      {% set tags = [] %}{% for c in i.industries if c != 'other' %}{% set _ = tags.append(industry_labels.get(c, c)) %}{% endfor %}
+      <tr data-url="{{ i.url }}" data-ind=" {{ i.industries|join(' ') }} " data-sent="{{ 'yes' if i.sent or i.applied or i.status }}">
+        <td><input type="checkbox" class="pick" aria-label="Select"></td>
+        <td class="num"><span class="fit{{ ' hi' if i.fit >= 80 }}">{{ i.fit }}</span></td>
+        <td class="clip wide" title="{{ i.title }}{% if tags %} · {{ tags|join(', ') }}{% endif %}"><a class="title" href="{{ i.url }}" target="_blank" rel="noopener">{{ i.title }}</a></td>
+        <td class="clip company" title="{{ i.company }}{% if i.applied %} · already applied: {{ i.applied }}{% elif i.status %} · {{ i.status }}{% endif %}">
+          {{ i.company or "—" }}
+          {% if i.applied %}<span class="tag warn">🔁 applied</span>{% elif i.status %}{{ i.status|status_pill }}{% endif %}</td>
+        <td class="clip muted" title="{{ where }}">{{ where }}</td>
+        <td class="docs nowrap">{% if i.cv %}<a href="{{ i.cv }}" target="_blank">PDF</a> · <a href="{{ i.cover }}" target="_blank">letter</a> · <a href="{{ i.md }}" target="_blank">md</a>{% else %}<span class="muted">not built</span>{% endif %}</td>
+        <td class="nowrap num">
+          <button class="sm" type="button" data-act="build">{{ "Rebuild" if i.cv else "Build" }}</button>
+          {% if i.sent %}<span class="tag ok">sent {{ i.sent|ddmm }}</span>
+          {% else %}<button class="sm" type="button" data-act="sent">✓ Sent</button>{% endif %}
+          <a class="btn sm" href="/prep?url={{ i.url|urlencode }}&amp;date={{ day }}" target="_blank"
+             title="Interview prep: what to say, stories, questions">🎤</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div id="batch-none" hidden>{{ ui.empty("Nothing matches the filters", "Clear some of the filters.") }}</div>
+  {% else %}
+  {{ ui.empty("The package is empty", "There is no report, or it has no vacancies with Fit ≥ " ~ fit_min ~ "% — start a run on the Pipeline page or pick another report.") }}
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/batch.js?v={{ v }}"></script>{% endblock %}

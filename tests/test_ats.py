@@ -191,3 +191,32 @@ def test_fill_details_limit(tmp_path):
     jobs = [_job(f"https://acme.breezy.hr/p/{i}") for i in range(ats.DETAIL_FETCH_LIMIT + 3)]
     ats.AtsClient(http, tmp_path / "m.json")._fill_details("breezy", "acme", jobs)
     assert len(http.calls) == ats.DETAIL_FETCH_LIMIT
+
+
+class _WorkableDown(FakeHttp):
+    """Workable is turned off for 429 (http.HostSkipped), other platforms answer as FakeHttp."""
+
+    def get(self, url, params=None, timeout=40, headers=None):
+        if "workable.com" in url:
+            self.calls.append(url)
+            raise ats.HostSkipped(f"{url}: host turned off until the next run (429)")
+        return super().get(url, params, timeout, headers)
+
+
+def test_discover_skips_disabled_host_quietly(tmp_path, caplog):
+    """Discovery used to go to a disabled Workable for every slug of every company: hundreds of WARNING lines.
+    Now the platform is skipped quietly and "not found" is not cached: it is worth checking on another day."""
+    c = ats.AtsClient(_WorkableDown({}), tmp_path / "m.json")
+    with caplog.at_level("WARNING"):
+        assert c.jobs_for(Company("Acme Labs")) == []
+    assert sum("workable.com" in u for u in c.http.calls) == 1  # after the first refusal we do not knock again
+    assert not [r for r in caplog.records if "workable" in r.getMessage()]
+    assert "Acme Labs" not in c.mapping
+
+
+def test_recheck_is_spread_over_days():
+    """Companies checked on one day must not all go to a recheck in one run (Workable answers 429),
+    so every company has its own stable recheck term."""
+    days = {ats.recheck_days(f"Company {i}") for i in range(200)}
+    assert min(days) >= ats.config.RECHECK_NOT_FOUND_DAYS and len(days) > 5
+    assert ats.recheck_days("Acme") == ats.recheck_days("Acme")

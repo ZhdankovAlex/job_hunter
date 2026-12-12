@@ -9,54 +9,86 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from starlette.responses import Response
 
 from jobhunter import (
+    batch,
     config,
     cover_letter,
     coverage,
     cv_base,
     cv_profile,
     cvgen,
+    gcal,
     industry,
     interview_prep,
+    mail,
     manual_apps,
     market_check,
     progress,
     relevance,
+    search_config,
     settings,
     vacancy_lookup,
 )
+from jobhunter.applications_report import STATUS
+from jobhunter.html_report import plural
 from jobhunter.http import PrivateAddress, check_public_url
 from jobhunter.models import norm_name
 from web import cache
 from web.models import (
+    Agenda,
     ApplicationEvent,
+    ApplicationEventChange,
+    BaseCvBuilt,
+    BatchItem,
+    BatchList,
+    BatchRequest,
     BuiltCv,
+    CalendarCreated,
+    CalendarDraft,
+    CalendarRequest,
+    CalendarStatus,
+    CompaniesConfig,
     CompaniesReport,
+    CompanyConfigRow,
+    CompanyIn,
     CoverRequest,
+    CvCover,
+    CvCoverUpdate,
     CvExperience,
     CvExperienceUpdate,
     CvOther,
     CvOtherUpdate,
+    CvProjects,
+    CvProjectsUpdate,
     CvRequest,
     CvResult,
+    CvSkills,
+    CvSkillsUpdate,
+    CvStories,
+    CvStoriesUpdate,
     CvSummary,
     CvSummaryUpdate,
+    LinkedinCheck,
+    LinkedinRequest,
+    ManualEventOut,
     MarketReport,
     NewSkill,
     Profile,
@@ -64,12 +96,18 @@ from web.models import (
     Report,
     RunRequest,
     RunStarted,
+    SearchSettings,
+    SettingsFieldsUpdate,
+    SettingsSectionUpdate,
     SkillChange,
     SkillsReport,
     SkipRequest,
     SourcesReport,
+    StaffingList,
+    StaffingUpdate,
     TopicsRequest,
     TopicsSuggestion,
+    Upcoming,
     errors,
 )
 from web.runner import Runner, daily_scheduler
@@ -89,6 +127,32 @@ app = FastAPI(
     version="1.0",
 )
 templates = Jinja2Templates(directory=WEB / "templates")
+_ISO_DATE_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
+
+
+def ddmm(value: str | None) -> str:
+    """A date for the UI as DD.MM: "2026-12-07" -> "07.12", "2026-12-07 16:20" -> "07.12 16:20"; anything else as is."""
+    if not value:
+        return ""
+    return _ISO_DATE_RX.sub(lambda m: f"{m.group(3)}.{m.group(2)}", str(value), count=1)
+
+
+def status_pill(value: str | None) -> Markup:
+    """An application status for a company ("🔴 Rejected — rejection by mail, 24.11", StatusIndex.lookup) — one pill
+    for all pages: a dot in the status colour and the name, the details in grey after it. Unknown text — as is."""
+    text = value or ""
+    for key, (label, _cls) in STATUS.items():
+        if text.startswith(label):
+            name = label.split(" ", 1)[1]
+            rest = text[len(label):].lstrip(" —,")
+            return Markup('<span class="pill s-{}">{}</span>{}').format(
+                key, name, Markup(' <span class="muted">{}</span>').format(rest) if rest else "")
+    return Markup("{}").format(text)
+
+
+templates.env.filters["ddmm"] = ddmm
+templates.env.filters["status_pill"] = status_pill
+templates.env.filters["plural"] = plural  # {{ n|plural("vacancy", "vacancies") }}
 
 
 class SafeJSONResponse(JSONResponse):
@@ -173,12 +237,29 @@ async def no_cache_reports(request: Request, call_next: Callable[[Request], Awai
         response.headers["Cache-Control"] = "no-cache"
     return response
 
-# (key, label, icon) — the icon is visible in the collapsed left panel too
-# (address, label, emoji icon; the same icons as the report buttons: 📬 applications, 📄 CV, 🎤 prep)
-NAV = [("pipeline", "Pipeline", "⚙️"), ("reports", "Reports", "📋"), ("applications", "Applications", "📬"),
-       ("progress", "Progress", "🏆"), ("profile", "Profile", "👤"),
-       ("cv", "CV", "📄"), ("cover", "Cover letter", "✉️"), ("prep", "Interview prep", "🎤"), ("market", "CV vs market", "⚖️"), ("companies", "Companies", "🏢"),
-       ("skills", "Skills", "🛠️"), ("sources", "Sources", "🌐")]
+# The side panel — sections by the day's flow: "Today" -> "Vacancies" -> "Applications" -> "Documents";
+# "Settings" — at the bottom of the panel, by the theme. A section is an expandable item, its pages are sub-items
+# (the section of the open page is expanded). Page icons are visible in the collapsed panel too.
+# (section key, label, icon, pages [(key, label, icon)]); an icon is the name of a line SVG icon from
+# web/templates/_icons.html. Page addresses are unchanged (/reports, /cv…) — bookmarks and links from reports keep working.
+Section = tuple[str, str, str, list[tuple[str, str, str]]]
+NAV: list[Section] = [
+    ("today", "Today", "home", [("today", "Today", "home")]),
+    ("vacancies", "Vacancies", "briefcase", [("reports", "Reports", "list"), ("companies", "Companies", "building"),
+                                             ("batch", "Package", "layers")]),
+    ("responses", "Applications", "mail", [("applications", "Applications", "mail"), ("calendar", "Calendar", "calendar"),
+                                           ("progress", "Progress", "chart")]),
+    ("documents", "Documents", "folder", [("cv", "CV", "file"), ("cover", "Cover letter", "pen"),
+                                          ("prep", "Interview prep", "mic"), ("market", "CV vs market", "scale"),
+                                          ("profile", "Profile", "user")]),
+]
+SETTINGS: Section = ("settings", "Settings", "gear", [("search", "Search", "sliders"), ("sources", "Sources", "globe"),
+                                                      ("pipeline", "Pipeline", "flow")])
+
+
+def section_of(name: str) -> Section | None:
+    """The section a page belongs to: it is expanded in the panel."""
+    return next((s for s in [*NAV, SETTINGS] if any(key == name for key, _, _ in s[3])), None)
 
 
 # --- starting a run ---------------------------------------------------------------------------
@@ -195,8 +276,27 @@ if os.environ.get("JOBHUNTER_DAILY_AT"):
 
 # --- data for the pages ------------------------------------------------------------------------
 
+def run_state(data: dict[str, Any], queue: list[str]) -> dict[str, Any]:
+    """The status and the overall % of a run for the bar, the badge and the tab — one number for all of them.
+
+    Between the queue scripts (mail -> main.py) progress.json holds the first one's done: that is not the end of the
+    run but the start of the next (status running, stage "", next_script). percent is by time if there is an ETA from
+    past runs, otherwise the share of closed stages; done — 100."""
+    nxt = queue[-1].split()[0] if queue else ""
+    if data["status"] == progress.DONE and nxt and nxt != f"{data['script']}.py":
+        data |= {"status": progress.RUNNING, "stage": "", "next_script": nxt, "eta_total": None, "percent": 0}
+        return data
+    stages = data["stages"]
+    closed = sum(s["status"] in (progress.DONE, progress.SKIPPED) for s in stages)
+    pct = 100 * closed / len(stages) if stages else 0
+    if data["status"] == progress.RUNNING and data.get("eta_total") is not None:
+        pct = 100 * data["elapsed"] / max(data["elapsed"] + data["eta_total"], 1)
+    data["percent"] = 100 if data["status"] == progress.DONE else round(pct)
+    return data
+
+
 def progress_payload() -> dict[str, Any] | None:
-    """progress.json + whether the process is alive + ETA of the whole run + the script queue."""
+    """progress.json + whether the process is alive + ETA of the whole run + the script queue + the overall status and %."""
     data = progress.read()
     if data is None:
         return None
@@ -205,7 +305,7 @@ def progress_payload() -> dict[str, Any] | None:
     data["eta_total"] = progress.eta_total(data)
     data["queue"] = list(runner.queue)
     data["busy"] = runner.busy()
-    return data
+    return run_state(data, data["queue"])
 
 
 def report_list() -> list[dict[str, Any]]:
@@ -284,38 +384,104 @@ def _static_version() -> str:
     return str(int(max((f.stat().st_mtime for f in (WEB / "static").rglob("*.*")), default=0)))
 
 
+def nav_counts() -> dict[str, int]:
+    """Counters by the menu items: "Applications" — companies with stages going or an offer. From the letter cache
+    and applications_manual.toml; recomputed in the background when they change, the page does not wait."""
+    from jobhunter import applications_report as ar
+    key = [cache.mtime(config.MAIL_CACHE_FILE), cache.mtime(config.MANUAL_APPLICATIONS_FILE)]
+
+    def compute() -> dict[str, int]:
+        try:
+            items = ar.StatusIndex().items
+        except Exception:  # a broken letter cache — the menu without a counter
+            return {}
+        return {"applications": len({k for k, _, status, _ in items if status in (ar.ACTIVE, ar.OFFER)}),
+                "apps_total": len(items)}  # the "Applications · N companies" header
+    counts: dict[str, int] = cache.cached("nav_counts", key, compute, stale_ok=True)
+    return counts
+
+
 def page(request: Request, name: str, **context: Any) -> HTMLResponse:
     return templates.TemplateResponse(request, f"{name}.html",
-                                      {"nav": NAV, "active": name, "v": _static_version(), **context})
+                                      {"nav": NAV, "settings_nav": SETTINGS, "section": section_of(name),
+                                       "nav_counts": nav_counts(), "active": name, "v": _static_version(), **context})
 
 
 # --- pages -------------------------------------------------------------------------------------
 
 @app.get("/", include_in_schema=False)
 def index() -> RedirectResponse:
-    return RedirectResponse("/pipeline")
+    return RedirectResponse("/today")
+
+
+@app.get("/today", response_class=HTMLResponse, include_in_schema=False)
+def today_page(request: Request) -> HTMLResponse:
+    """The start page: the next step, the week / streak / rank, strong vacancies of the latest report, calls and who is
+    silent; a run — by the header button and the progress bar while it goes (details — on "Pipeline")."""
+    reports = report_list()
+    return page(request, "today", report=reports[0] if reports else None, now=date.today(), **today_summary())
+
+
+def today_summary() -> dict[str, Any]:
+    """Gamification and strong vacancies for "Today" — from the letter cache, applications and the latest report (~1 s),
+    recomputed when they change and once a day."""
+    files = sorted(config.JOBS_ARCHIVE_DIR.glob("????-??-??.json")) if config.JOBS_ARCHIVE_DIR.exists() else []
+    from jobhunter import gamification
+    key = [date.today().isoformat(), cache.mtime(config.MAIL_CACHE_FILE), cache.mtime(config.MANUAL_APPLICATIONS_FILE),
+           files[-1].name if files else "", cache.mtime(files[-1]) if files else 0,
+           cache.mtime(cvgen.OUT_DIR), cache.mtime(Path(gamification.__file__))]  # the step rules changed — recompute
+
+    def compute() -> dict[str, Any]:
+        from jobhunter import applications_report as ar, applied, gamification as gm
+        apps, _ = mail.summarize(mail.cached_messages())
+        today = date.today()
+        index = applied.load_applications()
+        staged = [(a, ar.funnel_stage(a, index.company_statuses(a.company) if index else "")) for a in apps]
+        g = gm.build(today, staged, jobs_dir=config.JOBS_ARCHIVE_DIR)
+        leads = gm.report_leads(apps, config.JOBS_ARCHIVE_DIR)
+        step = g.step
+        return {
+            "step": {"kind": step.kind, "title": step.title, "detail": step.detail,
+                     "link": step.link.removeprefix(gm.WEB_URL), "link_text": step.link_text},
+            "week": {"n": g.week_n, "goal": g.goal}, "streak": {"now": g.streak, "best": g.best_streak},
+            "rank": {"name": g.rank, "next": g.next_rank, "need": g.need_xp, "progress": g.progress},
+            "waiting": gm.waiting_days(apps, today), "lead_fit": gm.LEAD_FIT,
+            "leads": leads and {"day": leads.day, "total": leads.total, "strong": leads.strong, "jobs": leads.jobs[:6],
+                                "more": len(leads.jobs)},
+        }
+    data: dict[str, Any] = cache.cached("today", key, compute)
+    return data
 
 
 @app.get("/pipeline", response_class=HTMLResponse, include_in_schema=False)
 def pipeline_page(request: Request) -> HTMLResponse:
-    return page(request, "pipeline")
+    return page(request, "pipeline", started=str((progress.read() or {}).get("started") or ""))
 
 
 @app.get("/reports", response_class=HTMLResponse, include_in_schema=False)
-def reports_page(request: Request, file: str = "") -> HTMLResponse:
+def reports_page(request: Request, file: str = "", mode: str = "") -> HTMLResponse:
+    """mode — the "Show" mode in the report (new, top…): "Review new" on "Today" opens "New" at once."""
     reports = report_list()
     if file and not any(r["file"] == file for r in reports):
         raise HTTPException(404, "No such report")
     current = file or (reports[0]["file"] if reports else "")
-    return page(request, "reports", reports=reports, current=current)
+    return page(request, "reports", reports=reports, current=current,
+                mode=mode if mode.isascii() and mode.isalpha() and len(mode) <= 12 else "")
 
 
 @app.get("/applications", response_class=HTMLResponse, include_in_schema=False)
 def applications_page(request: Request, company: str = "", title: str = "", url: str = "", kind: str = "") -> HTMLResponse:
     exists = (REPORTS / "applications.html").exists()
     prefill = {"company": company, "title": title, "url": url, "kind": kind or ("applied" if url else "")}
+    from jobhunter import applications_report as ar
     return page(request, "applications", exists=exists, prefill=prefill, kinds=manual_apps.KINDS,
-                companies=application_companies())
+                companies=application_companies(), timeout=ar.timeout_days())
+
+
+@app.get("/calendar", response_class=HTMLResponse, include_in_schema=False)
+def calendar_page(request: Request) -> HTMLResponse:
+    """A copy of the main Google Calendar: week / month / list; the data — /api/calendar/agenda."""
+    return page(request, "calendar")
 
 
 @app.get("/progress", response_class=HTMLResponse, include_in_schema=False)
@@ -326,29 +492,47 @@ def progress_page(request: Request) -> HTMLResponse:
 
 @app.get("/cv", response_class=HTMLResponse, include_in_schema=False)
 def cv_page(request: Request) -> HTMLResponse:
-    return page(request, "cv", cvs=recent_cvs())
+    return page(request, "cv", cvs=recent_cvs(), bases=base_cvs())
+
+
+def base_cvs() -> list[dict[str, Any]]:
+    """PDFs from [cv].files: the label, the variant (cvgen.base_variant; "" — not a base one), when it was built."""
+    cv = settings.get().cv
+    rows = []
+    for i, raw in enumerate(cv.files):
+        path = Path(raw) if Path(raw).is_absolute() else ROOT / raw
+        label = cv.names[i] if i < len(cv.names) else path.stem
+        built = datetime.fromtimestamp(path.stat().st_mtime).strftime("%d.%m %H:%M") if path.exists() else ""
+        rows.append({"label": label, "file": raw, "variant": cvgen.base_variant(raw, label) or "", "built": built,
+                     "path": path})
+    return rows
 
 
 @app.get("/cover", response_class=HTMLResponse, include_in_schema=False)
 def cover_page(request: Request) -> HTMLResponse:
-    return page(request, "cover")
+    return page(request, "cover", tpl=cv_base.read_cover(), labels=cv_base.COVER_LABELS)
 
 
-def market_report(day: str = "") -> dict[str, Any]:
-    """market_check.analyze + conclusions; recomputed (~10 s) only if the day's vacancies or the CV changed."""
+def market_report(day: str = "", cv: str = "") -> dict[str, Any]:
+    """market_check.analyze + conclusions; recomputed (~10 s) only if the day's vacancies or the CV changed.
+
+    cv — which PDF to compare with (a value from market_check.cv_choices); empty — with all of [cv].files.
+    """
     files = sorted(config.JOBS_ARCHIVE_DIR.glob("*.json"))
     path = next((f for f in files if f.stem == day), files[-1] if files else None)
-    cv_files = [config.CV_BASE_FILE, *(Path(p) for p in settings.get().cv.files)]
-    key = [path and path.name, path and path.stat().st_mtime, *(cache.mtime(f) for f in cv_files)]
+    cv_files = [config.CV_BASE_FILE, *(market_check.cv_path(p) for p in market_check.cv_settings(cv)["files"])]
+    # the first item is the report-shape version: after it changes, the earlier value from state/web_cache.json does not fit
+    key = [2, path and path.name, path and path.stat().st_mtime, cv, *(cache.mtime(f) for f in cv_files)]
 
     def compute() -> dict[str, Any]:
-        report: dict[str, Any] = market_check.analyze(path.stem if path else "")
-        report["advice"] = market_check.advice(report)
+        report: dict[str, Any] = market_check.analyze(path.stem if path else "", cv)
+        report["advice"] = market_check.advice_items(report)
         return report
 
-    # a report for another day is opened rarely — it replaces the last one; the last one has the "market" key
-    report: dict[str, Any] = cache.cached("market" if path == (files[-1] if files else None) else "market:other", key, compute)
-    return report
+    # a report for another day or another CV is opened less often — it replaces the previous such one; the main has "market"
+    main = path == (files[-1] if files else None) and not cv
+    report: dict[str, Any] = cache.cached("market" if main else "market:other", key, compute)
+    return {**report, "cvs": market_check.cv_choices()}  # cv_out/ grows — the list is not cached
 
 
 def companies_report() -> dict[str, Any]:
@@ -411,7 +595,7 @@ def application_companies() -> list[str]:
 
 def warm_caches() -> None:
     """Computes "Market", "Skills" and the Applications hints in advance — in the background at server start and after a run."""
-    for fn in (application_companies, market_report, companies_report, skills_payload):
+    for fn in (application_companies, today_summary, market_report, companies_report, skills_payload):
         try:
             fn()
         except Exception as e:  # warming up is not essential: the page computes it itself and shows the error
@@ -419,23 +603,37 @@ def warm_caches() -> None:
 
 
 @app.get("/market", response_class=HTMLResponse, include_in_schema=False)
-def market_page(request: Request, day: str = "") -> HTMLResponse:
-    return page(request, "market", r=market_report(day))
+def market_page(request: Request, day: str = "", cv: str = "") -> HTMLResponse:
+    return page(request, "market", r=market_report(day, cv))
+
+
+@app.post("/api/market/linkedin", response_model=LinkedinCheck, responses=errors(400, 409, 422),
+          summary="LinkedIn profile vs the market",
+          description="The same check as for the CV, over the headline and About text pasted by the user (LinkedIn is "
+                      "not read): frequent market technologies in the text, role titles in the headline (the first "
+                      "line). Saves nothing. 409 — no vacancies for the day.")
+def api_market_linkedin(body: LinkedinRequest) -> dict[str, Any]:
+    report = market_report(body.day)
+    if not report.get("relevant"):
+        raise HTTPException(409, "No matching vacancies: at least one run is needed")
+    return market_check.linkedin_check(report, body.text)
 
 
 @app.get("/api/market", response_model=MarketReport, summary="CV vs market",
          description="A local ATS checker: over the fitting vacancies of a report (state/jobs/<date>.json) — which "
                      "technologies are required and where they are in the CV (pdf / base only / nowhere), what the "
                      "vacancies are called and whether the CV headline matches, experience bullet hygiene and conclusions.")
-def api_market(day: str = "") -> dict[str, Any]:
-    return market_report(day)
+def api_market(day: str = "", cv: str = Query("", description="Which PDF to compare with: a value from cvs; "
+                                               "empty or not from the list — with all of [cv].files")) -> dict[str, Any]:
+    return market_report(day, cv)
 
 
 @app.get("/companies", response_class=HTMLResponse, include_in_schema=False)
 def companies_page(request: Request, industry: str = "", empty: bool = True) -> HTMLResponse:
     data = companies_report()
     rows = [c for c in data["companies"] if (not industry or industry in c["industries"]) and (c["vacancies"] or empty)]
-    return page(request, "companies", d=data, rows=rows, industry=industry, empty=empty)
+    return page(request, "companies", d=data, rows=rows, industry=industry, empty=empty,
+                refreshing=cache.refreshing("companies_by_industry"))
 
 
 @app.get("/api/companies", response_model=CompaniesReport, summary="Companies by industry",
@@ -457,7 +655,8 @@ def sources_page(request: Request) -> HTMLResponse:
 
 @app.get("/api/progress", response_model=None, summary="Run state",
          description="Contents of state/progress.json: stages, current source, counters, event feed, "
-                     "errors; plus eta_total (seconds to the end based on past runs) and busy. "
+                     "errors; plus eta_total (seconds to the end based on past runs), busy, percent (the overall % of the run — "
+                     "one for the bar, the badge and the tab) and next_script (the next queue script is starting). "
                      "If there were no runs yet — null.")
 def api_progress() -> dict[str, Any] | None:
     # no response_model: progress.json is written by another process (the run), its fields change together with
@@ -572,9 +771,24 @@ def api_cv(body: CvRequest) -> CvResult:
     )
 
 
+@app.post("/api/cv/rebuild-base", response_model=list[BaseCvBuilt], responses=errors(409),
+          summary="Rebuild the base CVs",
+          description="Backend and Backend + AI from the current cv/base.toml -> PDFs in cv_out/ and in place of the "
+                      "[cv].files files (the variant — by file name or label; other PDFs are not touched). "
+                      "\"CV vs market\" compares with them. 409 — nothing to rebuild or a PDF was not built.")
+def api_cv_rebuild_base() -> list[dict[str, Any]]:
+    try:
+        built = cvgen.rebuild_base_cvs()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:  # PDF open, no Chrome, Chrome crashed
+        raise HTTPException(409, f"PDF not built: {e}")
+    if not built:
+        raise HTTPException(409, "[cv].files has no base CVs (Backend / Backend + AI) — nothing to rebuild")
+    return [{**b, "pdf": f"/files/{b['pdf']}"} for b in built]
+
+
 @app.post("/api/cover", response_model=None, responses=errors(400, 404, 422), summary="Cover letter for a vacancy",
           description="From cv/base.toml ([summary] — achievements, [cover] — template and soft skills) for the vacancy text; "
-                      "invents nothing. Saved to cv_out/<date>/…_cover_<style>.txt. "
+                      "invents nothing. Saved to cv_out/<date>/<Company>_<Title>/…_cover_<style>.txt. "
                       "The vacancy is given as for /api/cv (link or text).")
 def api_cover(body: CoverRequest) -> dict[str, Any]:
     job = resolve_job(body)
@@ -634,9 +848,22 @@ def skills_payload() -> dict[str, Any]:
     return {"skills": rows, "relevant": relevant, "day": files[-1].stem if files else ""}
 
 
-@app.get("/skills", response_class=HTMLResponse, include_in_schema=False)
-def skills_page(request: Request) -> HTMLResponse:
-    return page(request, "skills", **skills_payload())
+@app.get("/search", response_class=HTMLResponse, include_in_schema=False)
+def search_page(request: Request) -> HTMLResponse:
+    """"Search settings": what affects vacancy selection — in tabs: skill weights, companies and agencies,
+    filters and sources from settings.toml."""
+    try:
+        conf: dict[str, Any] = search_config.read_settings()
+    except settings.SettingsError as e:  # a broken settings.toml — the other tabs work
+        conf = {"error": str(e), "fields": [], "sections": [], "file": config.SETTINGS_FILE.name}
+    return page(request, "search", **skills_payload(), companies=search_config.read_companies(),
+                staffing=search_config.read_staffing(), conf=conf)
+
+
+@app.get("/skills", include_in_schema=False)
+def skills_page() -> RedirectResponse:
+    """The old address of the skills page — now a tab of "Search settings"."""
+    return RedirectResponse("/search#skills", status_code=301)
 
 
 @app.get("/api/skills", response_model=SkillsReport, summary="Profile skills",
@@ -689,6 +916,158 @@ def api_skill_reset(name: str) -> dict[str, str]:
     return {"name": name}
 
 
+# --- search settings: companies, agencies, settings.toml ----------------------------------------
+
+@app.get("/api/search/companies", response_model=CompaniesConfig, summary="Companies for the search",
+         description="companies.txt (duplicates merged) with the \"agency\" flag from staffing_blacklist.txt.")
+def api_search_companies() -> dict[str, Any]:
+    return search_config.read_companies()
+
+
+def _company_saved(body: CompanyIn, old: str = "") -> dict[str, Any]:
+    try:
+        return search_config.save_company(body.model_dump(), old)
+    except KeyError:
+        raise HTTPException(404, "No such company in companies.txt")
+    except FileExistsError:
+        raise HTTPException(409, "A company with this name already exists")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/search/companies", response_model=CompanyConfigRow, responses=errors(400, 409, 422), status_code=201,
+          summary="Add a company", description="Appends a line to the end of companies.txt; staffing — "
+                                               "also to staffing_blacklist.txt. 409 — the name already exists.")
+def api_search_company_add(body: CompanyIn) -> dict[str, Any]:
+    return _company_saved(body)
+
+
+@app.put("/api/search/companies/{name}", response_model=CompanyConfigRow, responses=errors(400, 404, 409, 422),
+         summary="Change a company", description="The companies.txt line is changed in place (duplicates merge into it), "
+                                                 "comments stay; staffing sets or clears the \"agency\" mark.")
+def api_search_company_change(name: str, body: CompanyIn) -> dict[str, Any]:
+    return _company_saved(body, name)
+
+
+@app.delete("/api/search/companies/{name}", response_model=None, responses=errors(404), status_code=204,
+            summary="Delete a company", description="Removes the company's lines from companies.txt.")
+def api_search_company_delete(name: str) -> Response:
+    try:
+        search_config.delete_company(name)
+    except KeyError:
+        raise HTTPException(404, "No such company in companies.txt")
+    return Response(status_code=204)
+
+
+@app.get("/api/search/staffing", response_model=StaffingList, summary="Staffing agency blacklist",
+         description="The whole staffing_blacklist.txt: names, \"re:\" patterns, comments.")
+def api_search_staffing() -> dict[str, Any]:
+    return search_config.read_staffing()
+
+
+@app.put("/api/search/staffing", response_model=StaffingList, responses=errors(400, 422), summary="Save the agencies",
+         description="Writes the whole staffing_blacklist.txt; a bad \"re:\" pattern — 422, the file is untouched.")
+def api_search_staffing_save(body: StaffingUpdate) -> dict[str, Any]:
+    try:
+        return search_config.save_staffing(body.text)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+def _settings_or_400() -> dict[str, Any]:
+    try:
+        return search_config.read_settings()
+    except settings.SettingsError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/search/settings", response_model=SearchSettings, responses=errors(400),
+         summary="Filters and sources", description="Simple settings.toml keys with values (with defaults) and "
+                                                    "the source sections as TOML fragments. 400 — the file cannot be read.")
+def api_search_settings() -> dict[str, Any]:
+    return _settings_or_400()
+
+
+@app.put("/api/search/settings", response_model=SearchSettings, responses=errors(400, 422),
+         summary="Save the filters", description="Changes simple keys (tomlkit: comments and order stay); "
+                                                 "the whole file is checked by the settings model — error 422, the file is untouched.")
+def api_search_settings_save(body: SettingsFieldsUpdate) -> dict[str, Any]:
+    _settings_or_400()
+    try:
+        return search_config.save_fields(body.values)
+    except KeyError as e:
+        raise HTTPException(422, f"These keys cannot be edited this way: {e.args[0]}")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.put("/api/search/settings/{section}", response_model=SearchSettings, responses=errors(400, 404, 422),
+         summary="Save a settings section", description="Replaces a section with a TOML fragment; empty — the section is removed. "
+                                                        "The whole file is checked by the settings model — error 422, the file is untouched.")
+def api_search_section_save(section: str, body: SettingsSectionUpdate) -> dict[str, Any]:
+    _settings_or_400()
+    try:
+        return search_config.save_section(section, body.toml)
+    except KeyError:
+        raise HTTPException(404, "No such section")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+# --- batch applications ------------------------------------------------------------------------
+
+
+def _batch_links(item: dict[str, Any]) -> dict[str, Any]:
+    """The package file paths -> /files/… links for the UI."""
+    return {**item, **{k: f"/files/{item[k]}" if item[k] else "" for k in ("cv", "md", "cover")}}
+
+
+def batch_payload(day: str = "") -> dict[str, Any]:
+    day, items = batch.candidates(day)
+    return {"day": day, "days": batch.report_days(), "fit_min": settings.get().cv.auto_fit_min,
+            "items": [_batch_links(i) for i in items]}
+
+
+@app.get("/batch", response_class=HTMLResponse, include_in_schema=False)
+def batch_page(request: Request, day: str = "") -> HTMLResponse:
+    """"Package": CVs and letters at once for the fitting vacancies of a report, the "sent" mark."""
+    return page(request, "batch", industry_labels=industry.LABELS,
+                **batch_payload(day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""))
+
+
+@app.get("/api/batch", response_model=BatchList, summary="The application package",
+         description="Vacancies of a report (state/jobs/<date>.json) with Fit >= [cv] auto_fit_min, a Python / backend role, "
+                     "not \"office only\" and not from the ban list, by Fit; each has its industries. "
+                     "What is built and sent — from state/batch/.")
+def api_batch(day: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")) -> dict[str, Any]:
+    return batch_payload(day)
+
+
+@app.post("/api/batch/build", response_model=BatchItem, responses=errors(400, 404, 422),
+          summary="Build a CV and a letter for a package vacancy",
+          description="A CV PDF and a short letter from cv/base.toml (nothing is invented) in cv_out/batch/<date>/. "
+                      "404 — the vacancy is not in the package.")
+def api_batch_build(body: BatchRequest) -> dict[str, Any]:
+    try:
+        return _batch_links(batch.build_item(body.url, body.day))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/batch/sent", response_model=BatchItem, responses=errors(400, 404, 422), summary="Mark an application as sent",
+          description="An applied event in applications_manual.toml (not written twice) and a rebuild of the "
+                      "applications page. The application itself is not sent — the user does that. "
+                      "404 — the vacancy is not in the package.")
+def api_batch_sent(body: BatchRequest) -> dict[str, Any]:
+    import applications
+    try:
+        item = batch.mark_sent(body.url, body.day)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    applications.build_page()
+    return _batch_links(item)
+
+
 # --- application events ------------------------------------------------------------------------
 
 
@@ -698,11 +1077,198 @@ def api_skill_reset(name: str) -> dict[str, str]:
 def api_application_event(body: ApplicationEvent) -> dict[str, Any]:
     import applications
     try:
-        event = manual_apps.add_event(body.company, body.kind, body.note, body.url, body.source, body.date)
+        event = manual_apps.add_event(body.company, body.kind, body.note, body.url, body.source, body.date, body.title)
     except ValueError as e:
         raise HTTPException(422, str(e))
     applications.build_page()
     return event
+
+
+@app.get("/api/applications/events", response_model=ManualEventOut, responses=errors(404),
+         summary="An application event written by hand",
+         description="The address is as for an event in the report \"History\": the applications_manual.toml block company, "
+                     "the date as in the file, the kind. For the edit form.")
+def api_application_event_get(company: str, date: str, kind: str) -> dict[str, Any]:
+    try:
+        return manual_apps.get_event(company, date, kind)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.put("/api/applications/events", response_model=ManualEventOut, responses=errors(400, 404, 422),
+         summary="Change an application event",
+         description="Changes an event in applications_manual.toml (tomlkit: the rest and comments as they were) and "
+                     "rebuilds the applications page. Another company — the event moves to its block.")
+def api_application_event_change(body: ApplicationEventChange) -> dict[str, Any]:
+    import applications
+    e = body.event
+    try:
+        result = manual_apps.update_event(body.ref.company, body.ref.date, body.ref.kind, {
+            "company": e.company, "source": e.source, "date": e.date, "kind": e.kind, "note": e.note,
+            "title": e.title, "url": e.url})
+    except LookupError as err:
+        raise HTTPException(404, str(err))
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+    applications.build_page()
+    return result
+
+
+@app.delete("/api/applications/events", response_model=None, responses=errors(404), status_code=204,
+            summary="Delete an application event",
+            description="Removes an event from applications_manual.toml (a block without events — whole) and rebuilds the "
+                        "applications page.")
+def api_application_event_delete(company: str, date: str, kind: str) -> Response:
+    import applications
+    try:
+        manual_apps.delete_event(company, date, kind)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    applications.build_page()
+    return Response(status_code=204)
+
+
+# --- Google Calendar -------------------------------------------------------------------------------------------------
+
+
+def _calendar_status() -> dict[str, bool]:
+    return {"connected": gcal.connected(), "can_login": gcal.can_login()}
+
+
+@app.get("/api/calendar", response_model=CalendarStatus, summary="Is Google Calendar connected")
+def api_calendar_status() -> dict[str, bool]:
+    return _calendar_status()
+
+
+@app.post("/api/calendar/connect", response_model=CalendarStatus, responses=errors(409, 502),
+          summary="Connect Google Calendar",
+          description="Opens the Google sign-in window in the browser (scope calendar.events) and waits up to 5 minutes; "
+                      "the token goes to state/gcal_token.json. 409 — no OAuth client gmail_client.json.")
+def api_calendar_connect() -> dict[str, bool]:
+    try:
+        gcal.login()
+    except FileNotFoundError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # sign-in not finished: timeout, a refusal in the Google window, network
+        raise HTTPException(502, f"Google sign-in failed: {e}")
+    return _calendar_status()
+
+
+def _calendar_draft(body: CalendarRequest) -> dict[str, Any]:
+    try:
+        event = manual_apps.get_event(body.company, body.date, body.kind)
+        subject = " — ".join(p for p in (event["title"], event["note"]) if p)
+        return gcal.draft(event["company"], event["date"], event["kind"], subject, event["url"], body.minutes,
+                          body.summary)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:  # a date outside the calendar (0001-01-01 and the like)
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/calendar/preview", response_model=CalendarDraft, responses=errors(400, 404, 422),
+          summary="Preview a calendar event",
+          description="What will be created from an applications_manual.toml event: the title, the time by this "
+                      "computer's clock and in UTC, the description. Writes nothing; if the calendar is connected — "
+                      "checks whether it is already created.")
+def api_calendar_preview(body: CalendarRequest) -> dict[str, Any]:
+    draft = _calendar_draft(body)
+    draft.update(existing="", error="")
+    if gcal.connected():
+        try:
+            cal = gcal.Calendar(gcal.session())
+            found = cal.find(draft["key"], datetime.fromisoformat(draft["start"]))
+            draft["existing"] = cal.link(found) if found else ""
+        except gcal.CalendarError as e:
+            draft["error"] = str(e)
+    return draft
+
+
+@app.post("/api/calendar/events", response_model=CalendarCreated, responses=errors(400, 404, 409, 422, 502),
+          status_code=201, summary="Create an event in Google Calendar",
+          description="Only by the \"Create\" button in the preview. Without guests (Google sends no invitations). "
+                      "409 — the calendar is not connected or this event is already created.")
+def api_calendar_create(body: CalendarRequest) -> dict[str, str]:
+    draft = _calendar_draft(body)
+    try:
+        cal = gcal.Calendar(gcal.session())
+        if cal.find(draft["key"], datetime.fromisoformat(draft["start"])):
+            raise HTTPException(409, "This event is already in the calendar")
+        created = cal.create(draft)
+    except gcal.NotConnected as e:
+        raise HTTPException(409, str(e))
+    except gcal.CalendarError as e:
+        raise HTTPException(502, str(e))
+    return {"id": created.get("id", ""), "link": cal.link(created)}
+
+
+@app.get("/api/calendar/upcoming", response_model=Upcoming, summary="Upcoming calls",
+         description="For 14 days: future events from applications_manual.toml and call-like ones (a video link, "
+                     "a company from Applications, interview / call in the title) from Google Calendar, if connected.")
+def api_calendar_upcoming() -> dict[str, Any]:
+    cal = None
+    if gcal.connected():
+        try:
+            cal = gcal.Calendar(gcal.session())
+        except gcal.CalendarError as e:
+            return {**gcal.upcoming(mail.manual_events(), [], None), "error": str(e)}
+    return gcal.upcoming(mail.manual_events(), application_companies(), cal)
+
+
+def _agenda(error: str = "", data: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = data or gcal.read_cache()
+    items = gcal.with_companies(data.get("items", []), application_companies())
+    return {"connected": gcal.connected(), "error": error, "fetched": data.get("fetched", ""),
+            "start": data.get("start", ""), "end": data.get("end", ""), "items": items,
+            "prep": _next_prep(gcal.next_call(items, datetime.now(UTC)))}
+
+
+def _next_prep(call: dict[str, Any] | None) -> dict[str, str] | None:
+    """The "Preparation" block: the same link as the "Next step" on "Today"."""
+    if call is None:
+        return None
+    from jobhunter import gamification as gm
+
+    company = call["company"]
+    url = gm.vacancy_url(company, config.JOBS_ARCHIVE_DIR) if company else ""
+    query = ({"company": company} if company else {}) | {"stage": call["stage"]} | ({"url": url} if url else {})
+    return {"company": company, "stage": call["stage"], "label": call["label"], "start": call["start"],
+            "link": f"/prep?{urlencode(query)}"}
+
+
+@app.get("/api/calendar/agenda", response_model=Agenda, summary="Calendar: the saved copy",
+         description="Events of the main Google Calendar from state/gcal_events.json — without a request to Google. "
+                     "An event has a video link and a company from Applications, if recognised.")
+def api_calendar_agenda() -> dict[str, Any]:
+    return _agenda()
+
+
+@app.post("/api/calendar/agenda", response_model=Agenda, responses=errors(422),
+          summary="Calendar: refresh the copy from Google",
+          description="Downloads events for the window (a month back — three months ahead, widened to start…end) and "
+                      "saves them to state/gcal_events.json. The calendar is not connected or Google answered with an "
+                      "error — the previous copy and the error text in error. Read only: nothing changes in the calendar.")
+def api_calendar_agenda_refresh(
+        start_raw: str = Query("", alias="start", pattern=r"^(\d{4}-\d{2}-\d{2})?$", description="YYYY-MM-DD"),
+        end_raw: str = Query("", alias="end", pattern=r"^(\d{4}-\d{2}-\d{2})?$",
+                             description="YYYY-MM-DD, exclusive")) -> dict[str, Any]:
+    # as a string, not date: pydantic would also take a number (end=0 — 1970-01-01 as unix time)
+    try:
+        start = date.fromisoformat(start_raw) if start_raw else None
+        end = date.fromisoformat(end_raw) if end_raw else None
+    except ValueError as e:  # 2026-13-45
+        raise HTTPException(422, f"Invalid date: {e}")
+    if start and end and end <= start:
+        raise HTTPException(422, "The end of the window is before its start")
+    lo, hi = gcal.window(start, end, date.today())
+    if (hi - lo).days > gcal.AGENDA_MAX_DAYS:
+        raise HTTPException(422, f"The window is longer than {gcal.AGENDA_MAX_DAYS} days")
+    if not gcal.connected():
+        return _agenda("The calendar is not connected: press \"Connect calendar\"")
+    try:
+        return _agenda(data=gcal.sync(gcal.Calendar(gcal.session()), lo, hi))
+    except gcal.CalendarError as e:
+        return _agenda(str(e))
 
 
 # --- profile: the CV base ---------------------------------------------------------------------
@@ -711,23 +1277,25 @@ def api_application_event(body: ApplicationEvent) -> dict[str, Any]:
 def profile_page(request: Request) -> HTMLResponse:
     """Name, contacts, links, Summary, experience and education from cv/base.toml — what every CV is built from."""
     return page(request, "profile", p=cv_profile.read(), summary=cv_base.read_summary(),
-                experience=cv_base.read_experience(), other=cv_base.read_other())
+                experience=cv_base.read_experience(), projects=cv_base.read_projects(),
+                skills=cv_base.read_skills(), other=cv_base.read_other())
 
 
 @app.get("/api/profile", response_model=Profile, summary="Profile for the CV header",
-         description="The name, contacts and links keys from cv/base.toml; contacts is split into email, phone and location.")
+         description="The name, contacts and links keys from cv/base.toml; contacts is split into email, phone and location, "
+                     "role is the part of [headline] before \"|\".")
 def api_profile() -> dict[str, Any]:
     return cv_profile.read()
 
 
 @app.put("/api/profile", response_model=Profile, responses=errors(400, 422), summary="Save the profile",
-         description="Replaces only the name, contacts and links lines in cv/base.toml — the rest of the file and its "
-                     "comments are untouched. No base.toml of your own — it is created from base.example.toml. "
+         description="Replaces only the name, contacts and links lines in cv/base.toml and, if a new role came, the role "
+                     "in [headline] — the rest of the file and its comments are untouched. No base.toml of your own — it is created from base.example.toml. "
                      "Visible in the next CV.")
 def api_profile_save(body: ProfileUpdate) -> dict[str, Any]:
     try:
         return cv_profile.save(body.name, body.email, body.phone, body.location,
-                               [link.model_dump() for link in body.links])
+                               [link.model_dump() for link in body.links], role=body.role)
     except ValueError as e:
         raise HTTPException(422, str(e))
 
@@ -791,11 +1359,98 @@ def api_cv_experience_save(body: CvExperienceUpdate) -> dict[str, Any]:
         raise HTTPException(422, str(e))
 
 
+@app.get("/api/cv-base/projects", response_model=CvProjects, summary="Projects from the CV base",
+         description="[[projects]] from cv/base.toml with the [[projects.bullets]] bullets.")
+def api_cv_projects() -> dict[str, Any]:
+    return cv_base.read_projects()
+
+
+@app.put("/api/cv-base/projects", response_model=CvProjects, responses=errors(400, 422), summary="Save the projects",
+         description="Projects and bullets are matched to the file by order, comments stay (tomlkit); an empty list "
+                     "removes the section. A project goes to the CV only if the vacancy topic is in its requires.")
+def api_cv_projects_save(body: CvProjectsUpdate) -> dict[str, Any]:
+    try:
+        return cv_base.save_projects([p.model_dump() for p in body.projects])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/cv-base/skills", response_model=CvSkills, summary="CV skills from the base",
+         description="[[skills]] from cv/base.toml — the groups of the CV Skills section. The weights for vacancy "
+                     "selection are another thing: /api/skills.")
+def api_cv_skills() -> dict[str, Any]:
+    return cv_base.read_skills()
+
+
+@app.put("/api/cv-base/skills", response_model=CvSkills, responses=errors(400, 422), summary="Save the CV skills",
+         description="Groups are matched to the file by order, comments stay (tomlkit); empty skills are "
+                     "skipped, a group without skills — 422.")
+def api_cv_skills_save(body: CvSkillsUpdate) -> dict[str, Any]:
+    try:
+        return cv_base.save_skills([g.model_dump() for g in body.groups])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/cv-base/cover", response_model=CvCover, summary="The cover letter template",
+         description="[cover] from cv/base.toml — the letter phrases (empty — the default phrase, it is in defaults) and "
+                     "[[cover.soft]] — \"how I work\", picked for a vacancy.")
+def api_cv_cover() -> dict[str, Any]:
+    return cv_base.read_cover()
+
+
+@app.put("/api/cv-base/cover", response_model=CvCover, responses=errors(400, 422), summary="Save the letter template",
+         description="An empty phrase removes the key (the letter takes the default phrase). Placeholders — only {company}, "
+                     "{title} and in missing also {missing}: another one or a single brace — 422, the file is untouched. "
+                     "Comments stay (tomlkit).")
+def api_cv_cover_save(body: CvCoverUpdate) -> dict[str, Any]:
+    try:
+        return cv_base.save_cover(body.fields.model_dump(), [s.model_dump() for s in body.soft])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/cv-base/stories", response_model=CvStories, summary="Stories for behavioural questions",
+         description="[[stories]] from cv/base.toml — STAR stories and the questions they fit; sources — the jobs "
+                     "and projects of the base a story can be based on.")
+def api_cv_stories() -> dict[str, Any]:
+    return cv_base.read_stories()
+
+
+@app.put("/api/cv-base/stories", response_model=CvStories, responses=errors(400, 422), summary="Save the stories",
+         description="Stories are matched to the file by order, comments stay (tomlkit); an empty list removes the section.")
+def api_cv_stories_save(body: CvStoriesUpdate) -> dict[str, Any]:
+    try:
+        return cv_base.save_stories([s.model_dump() for s in body.stories])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 # --- interview prep ----------------------------------------------------------------------------
 
+def prep_context() -> dict[str, Any]:
+    """The "Stories" tab: the stories, the question labels and the experience and project bullets — for "a draft from a bullet"."""
+    def bullets(items: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+        return [{"source": i[name], "bullets": [{"text": b["text"], "topics": b["topics"]} for b in i["bullets"]]}
+                for i in items]
+    return {"stories": cv_base.read_stories(), "questions": interview_prep.BEHAVIORAL,
+            "labels": interview_prep.BEHAVIORAL_LABELS,
+            "sources": bullets(cv_base.read_experience()["jobs"], "company") + bullets(cv_base.read_projects()["projects"], "name")}
+
 @app.get("/prep", response_class=HTMLResponse, include_in_schema=False)
-def prep_page(request: Request, url: str = "", date: str = "") -> HTMLResponse:
-    """Interview prep: with ?url= (the "🎤" button in the report) the materials are built at once."""
+def prep_page(request: Request, url: str = "", date: str = "", company: str = "", stage: str = "") -> HTMLResponse:
+    """Interview prep: with ?url= (the "🎤" button in the report) the materials are built at once.
+
+    ?company=&stage= — the "Open preparation" button on "Today": a title and a checklist for the stage, without a
+    link — the company's vacancies from the report archive to choose from."""
+    from jobhunter import gamification as gm
+    focus = None
+    if company or stage:
+        stage = stage if stage in gm.STAGE_CHECKS else "technical"
+        focus = {"company": company, "stage": stage, "to": gm.STAGE_PREP.get(stage, gm.TECH_PREP)[0],
+                 "tip": gm.STAGE_PREP.get(stage, gm.TECH_PREP)[1],
+                 "checks": gm.STAGE_CHECKS.get(stage, gm.TECH_CHECKS),
+                 "vacancies": [] if url or not company else gm.company_vacancies(company, config.JOBS_ARCHIVE_DIR)[:6]}
     result, error = None, ""
     if url:
         try:
@@ -805,7 +1460,7 @@ def prep_page(request: Request, url: str = "", date: str = "") -> HTMLResponse:
             result["url"] = url
         except HTTPException as e:
             error = e.detail
-    return page(request, "prep", r=result, error=error, url=url)
+    return page(request, "prep", r=result, error=error, url=url, focus=focus, **prep_context())
 
 
 @app.post("/prep", response_class=HTMLResponse, include_in_schema=False)
@@ -824,7 +1479,7 @@ async def prep_page_text(request: Request) -> HTMLResponse:
         result["url"] = ""
     else:
         error = "Paste the vacancy text"
-    return page(request, "prep", r=result, error=error, url="", form=form)
+    return page(request, "prep", r=result, error=error, url="", form=form, **prep_context())
 
 
 @app.post("/api/prep", response_model=None, responses=errors(400, 404, 422), summary="Interview prep",

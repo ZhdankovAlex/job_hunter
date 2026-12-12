@@ -24,13 +24,13 @@ Teamtailor, Recruitee, BambooHR, Breezy and Rippling. The companies come from `c
 
 The board slug is guessed from the company name (`GitLab` → `gitlab`, `Grafana Labs` → `grafanalabs`,
 `grafana-labs`, `grafana`) on Greenhouse, Lever, Ashby and Workable; the first board with vacancies wins.
-Results are cached in `ats_mapping.json`; companies that were not found are re-checked every 30 days.
+Results are cached in `ats_mapping.json`; companies that were not found are re-checked after 30–43 days (each has its own term).
 `--rediscover` searches again for all companies. A company name with Cyrillic look-alike letters ("Acme.аi" with a
 Cyrillic "а") is normalised before the slug is guessed.
 
 **A board is gone** (404, 401/403/410, or an HTML page instead of data): the script searches for a new board at once.
 Found — the run feed gets "board moved old → new" and the mapping is updated; not found — one warning "no board"
-and the next check in 30 days, so the same warning does not repeat every run. `ats_mapping.json` is saved by merging:
+and the next check in 30–43 days, so the same warning does not repeat every run. `ats_mapping.json` is saved by merging:
 only entries changed by this run are written, edits made while the run was going are kept.
 
 ### Fixing `ats_mapping.json`
@@ -66,14 +66,26 @@ parameters are in `settings.toml` → `[freehire]`.
 - A vacancy found both on freehire and on an ATS is shown once with the source `freehire + greenhouse`;
   the link always points to the original.
 
+`python -m jobhunter.freehire_companies` is a one-off search for new companies: the freehire catalog filtered by
+`CATALOG_FILTER` / `JOBS_FILTER` (edit them in the module), minus companies from `companies.txt`, the applications
+log and `banned_companies`, with remote Python vacancies now. It is not part of a run.
+
 ## Aggregators and job boards
 
 - Arbeitnow, Remote OK, Himalayas (`jobhunter/aggregators.py`). Himalayas' `robots.txt` disallows `page=`,
   so instead of paging the script runs several narrow queries (`HIMALAYAS_QUERIES`), one fresh page each;
   with `[home].iso` set, it also searches the home country.
 - Job boards in `jobhunter/sites.py` (addresses and page counts in `settings.toml` → `[boards]`):
-  Remote Rocketship, Brenxor, justjoin.it, remote.com, Cryptocurrency Jobs (RSS), relocate.me.
+  Remote Rocketship, Brenxor, justjoin.it, remote.com, Cryptocurrency Jobs (RSS), relocate.me, We Work Remotely
+  (RSS of two categories), PyJobs (RSS, then the JSON-LD of remote vacancies only), web3.career (JSON-LD in the list),
+  EU Remote Jobs (sitemap, python/backend titles first, at most `euremotejobs_max_details` pages) and the monthly
+  Hacker News "Who is hiring?" thread (Algolia API, `hn`).
   Russian-language boards: Habr Career and HireHi (disabled by default in `[sources].disabled`).
+  - Talanto (`talanto`, disabled by default): an aggregator of career pages, boards and Telegram channels. `/api/`
+    is disallowed by `robots.txt`, so the HTML of the search page `TALANTO_URL` is read: the `initialJobs` array of
+    the Next.js stream, `TALANTO_PAGE` (24) per page, up to `TALANTO_MAX_PAGES` (4) pages. Jobs with `is_locked`
+    (behind a subscription) are skipped; for fitting titles the job page is opened for the text and the original
+    post's address.
 - Company sites without a public ATS, as examples of adapters: Aiven (`aiven.io/careers/job.data`), Bolt, fin.dev,
   Gurtam, Rivian and Paychex (iCIMS Jibe JSON), 01.tech (disabled by default — remove a name from `[sources].disabled`
   to use it).
@@ -116,8 +128,11 @@ skips them for one run.
 
 `jobhunter/telegram.py` has parsers for several Russian-language channel formats (`PARSERS`): one post =
 one vacancy, digests split by "Apply" links, posts with a link to an ATS (the full text is then taken from the
-board), posts with a telegra.ph link (the text comes from `api.telegra.ph/getPage`), and others. Channels without
-their own parser use the generic one. Hosts in `[telegram].aggregator_hosts` get a liveness check of the link.
+board), posts with a telegra.ph link (the text comes from `api.telegra.ph/getPage`), and others. Also: `jobs404`
+(posts and digests), `cyithr` (free-format vacancies in Cyprus), `deffic_vacancies` / `vibecodingjob` / `jobscode`
+(free-form recruiter posts, `parse_freeform`) and `vibejobsru` (auto-posts of vibejobs.ru; for a fitting title the
+vibejobs.ru page is opened for the full text and the work format, `fill_vibejobs`). Channels without their own
+parser use the generic one. Hosts in `[telegram].aggregator_hosts` get a liveness check of the link.
 
 The result is the "Telegram channels" section of the report: `✅` first, then `❓`, by date. With
 `[filters].hide_russia_only = true`, posts where remote work is possible only from Russia are hidden.

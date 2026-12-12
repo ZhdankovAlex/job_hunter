@@ -142,6 +142,9 @@ def test_companies_page_and_filter(client):  # noqa: F811
     ]), encoding="utf-8")
     page = http.get("/companies").text
     assert "Acme Play" in page and "Shopco" in page  # all industries by default
+    for ind in ("igaming", "ecommerce"):  # the "Companies" column of the industry table
+        row = page.split(f"industry={ind}\">", 1)[1].split("</tr>", 1)[0]
+        assert '<td class="num">1</td>' in row.split("</td>", 2)[1] + "</td>"
     page = http.get("/companies?industry=ecommerce").text
     assert "Shopco" in page and "Acme Play" not in page
     data = http.get("/api/companies").json()

@@ -212,3 +212,242 @@ def test_parallel_saves_of_different_sections_keep_both(base, monkeypatch):
     assert not errors
     assert cv_base.read_summary()["intro"] == "New intro"
     assert cv_profile.read()["name"] == "New Name"
+
+
+# --- projects and CV skills ----------------------------------------------------------------------------------
+
+
+def test_projects_and_skills_save_unchanged_byte_for_byte(base):
+    before = base.read_bytes()
+    cv_base.save_projects(cv_base.read_projects()["projects"])
+    cv_base.save_skills(cv_base.read_skills()["groups"])
+    assert base.read_bytes() == before
+
+
+def test_project_edit_and_new_project_without_link(base):
+    projects = cv_base.read_projects()["projects"]
+    projects[0]["intro"] = "A pipeline that scores vacancies."
+    projects.append({"name": "notes", "kind": "", "link": "", "intro": "", "stack": [], "requires": ["llm"],
+                     "bullets_max": 2, "extra": {}, "bullets": [_bullet("**Local RAG** over notes.", topics=["llm"])]})
+    got = cv_base.save_projects(projects)["projects"]
+    assert [p["name"] for p in got] == ["job-hunter", "notes"]
+    text = base.read_text(encoding="utf-8")
+    assert "# draft = true" in text  # the comment before [[stories]] stays before it
+    assert text.index("# draft = true") < text.index("[[stories]]")
+    assert tomllib.loads(text)["projects"][1] == {"name": "notes", "kind": "", "link": "", "intro": "", "stack": [],
+                                                  "requires": ["llm"], "bullets_max": 2,
+                                                  "bullets": [{"text": "**Local RAG** over notes.", "topics": ["llm"]}]}
+
+
+def test_project_without_link_renders_in_cv(base):
+    """Link, kind, intro and stack are optional: the Projects section does not break and prints no empty link."""
+    proj = {"name": "notes", "requires": ["llm"], "bullets_max": 2, "bullets": [{"text": "RAG over notes.", "topics": []}]}
+    vac = cvgen.Vacancy("LLM engineer", "We build LLM agents")
+    md = cvgen._projects({"projects": [proj]}, vac, cvgen.Limits(), None)
+    assert "### notes" in md and "- RAG over notes." in md
+    assert not any(line.startswith("*[") for line in md)
+
+
+def test_delete_all_projects_removes_section(base):
+    assert cv_base.save_projects([])["projects"] == []
+    assert "projects" not in tomllib.loads(base.read_text(encoding="utf-8"))
+
+
+def test_skills_keep_multiline_style(base):
+    groups = cv_base.read_skills()["groups"]
+    groups[0]["items"].append({"text": "Flask", "always": False, "extra": {}})
+    groups[0]["items"][0]["always"] = False
+    groups[1]["items"].append({"text": "  ", "always": False, "extra": {}})  # empty — skipped
+    cv_base.save_skills(groups)
+    text = base.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert '  { text = "Python" },\n  { text = "FastAPI", always = true },' in text
+    assert '  { text = "Flask" },\n]' in text
+    assert [i["text"] for i in tomllib.loads(text)["skills"][1]["items"]] == ["PostgreSQL", "Redis", "Kafka"]
+
+
+def test_skill_group_without_items_rejected(base):
+    before = base.read_bytes()
+    with pytest.raises(ValueError, match="has no skills"):
+        cv_base.save_skills([{"group": "Empty", "items": [{"text": " ", "always": False, "extra": {}}], "extra": {}}])
+    assert base.read_bytes() == before
+
+
+def test_skill_extra_keys_with_odd_characters_are_quoted(base):
+    """Group items are written as inline-table text: an extra key with a space, a bracket or a control character
+    must be quoted, otherwise the file cannot be read (found by schemathesis)."""
+    groups = cv_base.read_skills()["groups"]
+    groups[0]["items"][0]["extra"] = {"d\x9d[ x": "v", "note": "ok"}
+    got = cv_base.save_skills(groups)["groups"][0]["items"][0]
+    assert got["extra"] == {"d\x9d[ x": "v", "note": "ok"}
+
+
+# --- cover letter template -----------------------------------------------------------------------------------
+
+
+def _soft(text, **kw):
+    return {"text": text, "topics": [], "requires": [], "extra": {}, **kw}
+
+
+def test_cover_save_unchanged_byte_for_byte(base):
+    before = base.read_bytes()
+    cover = cv_base.read_cover()
+    assert cover["fields"]["greeting"] == "Hi {company} team," and len(cover["soft"]) == 2
+    cv_base.save_cover(cover["fields"], cover["soft"])
+    assert base.read_bytes() == before
+
+
+def test_cover_edit_empty_phrase_falls_back_to_default(base):
+    cover = cv_base.read_cover()
+    cover["fields"]["lead_full"] = "Relevant for {company}:"
+    cover["fields"]["missing"] = ""  # empty — the key is removed, the letter takes the default phrase
+    cv_base.save_cover(cover["fields"], cover["soft"])
+    got = tomllib.loads(base.read_text(encoding="utf-8"))["cover"]
+    assert got["lead_full"] == "Relevant for {company}:" and "missing" not in got
+    assert len(got["soft"]) == 2  # the phrases stand above [[cover.soft]], not under the last item
+    assert cv_base.read_cover()["defaults"]["missing"].startswith("I haven't worked with {missing}")
+
+
+def test_new_item_at_end_of_file_gets_blank_line(base):
+    """[[cover.soft]] is the last section of the file: a new item is separated by a blank line, not stuck to the previous one."""
+    cover = cv_base.read_cover()
+    cv_base.save_cover(cover["fields"], [*cover["soft"], _soft("I mentor juniors.", topics=["mentoring"])])
+    text = base.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert '\n\n[[cover.soft]]\ntext = "I mentor juniors."' in text
+
+
+@pytest.mark.parametrize(("key", "text", "error"), [
+    ("greeting", "Hi {team},", "unknown substitution {team}"),
+    ("opening", "Your {title role", "lone curly brace"),
+    ("closing", "Thanks, {}", "unknown substitution {}"),
+    ("opening", "No {missing} here", "unknown substitution {missing}"),
+])
+def test_cover_rejects_phrase_that_would_not_build(base, key, text, error):
+    before = base.read_bytes()
+    cover = cv_base.read_cover()
+    cover["fields"][key] = text
+    with pytest.raises(ValueError, match=error.replace("{", r"\{").replace("}", r"\}")):
+        cv_base.save_cover(cover["fields"], cover["soft"])
+    assert base.read_bytes() == before
+
+
+def test_cover_template_reaches_letter(base):
+    from jobhunter import cover_letter
+    cover = cv_base.read_cover()
+    cover["fields"]["greeting"] = "Hello {company} people,"
+    cover["fields"]["intro"] = "Backend engineer applying to {company}."
+    cv_base.save_cover(cover["fields"], [_soft("I keep a decision log for the team.", topics=["quality"])])
+    text = cover_letter.build("Acme", "Python Developer", "Python, testing and code quality", "short")["text"]
+    assert text.startswith("Hello Acme people,") and "Backend engineer applying to Acme." in text
+    assert "I keep a decision log for the team." in text
+
+
+def test_cover_labels_match_keys():
+    """One set of phrase names on the page and in errors (COVER_LABELS); every template phrase has a label."""
+    assert tuple(cv_base.COVER_LABELS) == cv_base.COVER_KEYS
+    with pytest.raises(ValueError, match="\"Signature\": unknown substitution"):
+        cv_base.check_template("sign", "{name}")
+
+
+# --- stories -------------------------------------------------------------------------------------------------
+
+
+def _story(title, **kw):
+    return {"title": title, "questions": [], "topics": [], "draft": False, "source": "", "situation": "", "action": "",
+            "result": "", "extra": {}, **kw}
+
+
+def test_stories_save_unchanged_byte_for_byte(base):
+    before = base.read_bytes()
+    stories = cv_base.read_stories()
+    assert stories["sources"] == ["Example Corp", "job-hunter"] and stories["stories"][0]["draft"] is False
+    cv_base.save_stories(stories["stories"])
+    assert base.read_bytes() == before
+
+
+def test_story_with_source_reaches_prep(base):
+    from jobhunter import interview_prep
+    stories = cv_base.read_stories()["stories"]
+    stories.append(_story("Cut deploy time", questions=["initiative"], topics=["devops"], draft=True,
+                          source="job-hunter", situation="Deploys took 40 minutes.", action="Cached the Docker layers.",
+                          result="Deploys take 6 minutes."))
+    cv_base.save_stories(stories)
+    got = tomllib.loads(base.read_text(encoding="utf-8"))["stories"][-1]
+    assert list(got) == ["title", "questions", "topics", "draft", "source", "situation", "action", "result"]
+    prep = interview_prep.build("Acme", "Python Developer", "Python, Docker, CI/CD and devops")
+    assert any(s["title"] == "Cut deploy time" for s in prep["stories"])
+
+
+def test_delete_all_stories_removes_section(base):
+    assert cv_base.save_stories([])["stories"] == []
+    assert "stories" not in tomllib.loads(base.read_text(encoding="utf-8"))
+
+
+def test_cover_page_has_field_for_every_phrase(base):
+    """Field names are the same on the page and in errors (COVER_LABELS); every template phrase has a field."""
+    import web.app as web
+    assert tuple(cv_base.COVER_LABELS) == cv_base.COVER_KEYS
+    page = TestClient(web.app).get("/cover").text
+    assert all(f'<input name="{k}"' in page for k in cv_base.COVER_KEYS)
+    assert all(f'data-pane="{p}"' in page for p in ("build", "template"))
+
+
+def test_prep_pitch_does_not_invent_the_previous_job(base):
+    """One job in the base: no "before that" and no made-up length of service."""
+    from jobhunter import interview_prep
+    pitch = interview_prep.build("Acme", "Python Developer", "Python, Docker")["pitch"]
+    assert "Before that" not in pitch
+    assert "years at" not in pitch
+
+
+def test_api_projects_and_skills_reach_generated_cv(base):
+    import web.app as web
+    http = TestClient(web.app)
+    projects = http.get("/api/cv-base/projects").json()["projects"]
+    projects[0]["bullets"].insert(0, _bullet("**Scores 3000 vacancies** a day.", pin=True))
+    assert http.put("/api/cv-base/projects", json={"projects": projects}).status_code == 200
+    groups = http.get("/api/cv-base/skills").json()["groups"]
+    groups[0]["items"].append({"text": "Litestar", "always": True, "extra": {}})
+    assert http.put("/api/cv-base/skills", json={"groups": groups}).status_code == 200
+
+    md = cvgen.build_markdown(cvgen.load_base(), "Acme", "Python Developer", "Python scraping of job boards")
+    assert "**Scores 3000 vacancies** a day." in md and "Litestar" in md
+
+    no_topics = {**projects[0], "requires": []}
+    assert http.put("/api/cv-base/projects", json={"projects": [no_topics]}).status_code == 422  # would never reach a CV
+
+
+def test_api_cover_template_reaches_letter(base):
+    import web.app as web
+    http = TestClient(web.app)
+    cover = http.get("/api/cv-base/cover").json()
+    cover["fields"]["greeting"] = "Hello {company} people,"
+    cover["fields"]["intro"] = "Backend engineer applying to {company}."
+    cover["soft"] = [_soft("I keep a decision log for the team.", topics=["quality"])]
+    r = http.put("/api/cv-base/cover", json={"fields": cover["fields"], "soft": cover["soft"]})
+    assert r.status_code == 200
+    from jobhunter import cover_letter
+    text = cover_letter.build("Acme", "Python Developer", "Python, testing and code quality", "short")["text"]
+    assert text.startswith("Hello Acme people,") and "Backend engineer applying to Acme." in text
+    assert "I keep a decision log for the team." in text
+    bad = {**cover["fields"], "sign": "{name}"}
+    assert http.put("/api/cv-base/cover", json={"fields": bad, "soft": []}).status_code == 422
+
+
+def test_api_stories_and_question_keys(base):
+    """The question keys in the API schema are those of interview_prep.BEHAVIORAL: otherwise the form offers a question
+    that no story is ever matched to."""
+    import typing
+
+    import web.app as web
+    from jobhunter import interview_prep
+    from web import models
+    assert set(typing.get_args(models.Question)) == set(interview_prep.BEHAVIORAL) == set(interview_prep.BEHAVIORAL_LABELS)
+    http = TestClient(web.app)
+    stories = http.get("/api/cv-base/stories").json()["stories"]
+    stories[0]["result"] = "Latency p95 dropped from 800 ms to 120 ms."
+    assert http.put("/api/cv-base/stories", json={"stories": stories}).status_code == 200
+    assert cv_base.read_stories()["stories"][0]["result"] == "Latency p95 dropped from 800 ms to 120 ms."
+    bad = [{**stories[0], "questions": ["teamwork"]}]
+    assert http.put("/api/cv-base/stories", json={"stories": bad}).status_code == 422
+    page = http.get("/prep").text
+    assert all(f'data-pane="{p}"' in page for p in ("build", "stories"))

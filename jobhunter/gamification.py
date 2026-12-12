@@ -1,4 +1,5 @@
-"""Gamification of the job search: rank and XP, a streak of workdays, the next step of the week, wins, a badge collection.
+"""Gamification of the job search: rank and XP, a streak of workdays, the next step of the week (for "Today"), wins,
+a badge collection.
 
 Only data that is already there: application events (letters from the cache + applications_manual.toml), CVs built
 in cv_out/ and vacancies of the latest report (state/jobs/). No network. Rewards are only for your own actions
@@ -9,21 +10,29 @@ weekends don't break the streak.
 from __future__ import annotations
 
 import json
-import random
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any, NamedTuple
+from urllib.parse import urlencode
 
-from . import applications_report as ar, config, mail, progress_charts as pc, settings
+from . import (
+    applications_report as ar,
+    config,
+    interviews as iv,
+    mail,
+    progress_charts as pc,
+    search_insights as si,
+    settings,
+)
 from .cvgen import slug
-from .html_report import _CSS, THEME_JS, WEB_URL, _e, plural, short
+from .html_report import _CSS, THEME_JS, WEB_URL, _e, plural, short, short_location
 from .keys import company_key
 
-CV_DIR = config.ROOT / "cv_out"  # tailored CVs: cv_out/<date>/<Company>_<Role>.md
+CV_DIR = config.ROOT / "cv_out"  # tailored CVs: cv_out/<date>/<Company>_<Role>/<Name>_<Role>_CV.md
 JOBS_DIR = config.JOBS_ARCHIVE_DIR  # vacancies of every report: state/jobs/<date>.json
-FRESH_DAYS = 3  # a rejection or a stage within this many days is "fresh"
 SOON_DAYS = 7  # an interview within this many days is "soon"
 PING_AFTER_DAYS = 7  # waiting for an answer longer than this — worth a follow-up
 LEAD_FIT = 80  # report vacancies with this Fit or higher, where you haven't applied — leads to look at
@@ -33,10 +42,10 @@ SHOWCASE = 8  # badges on the main screen; the rest are under "All badges"
 
 # XP only for your own actions. Interview prep (/prep) is not saved to disk — nothing to award it for.
 XP = {"apply": 10, "apply_tailored": 20, "ping": 5}
+XP_LABELS = {"apply": "Application", "apply_tailored": "Tailored application", "ping": "Follow-up"}
 # thresholds: a few months of steady search land in the middle of the scale
 RANKS = [(0, "Scout"), (400, "Organizer"), (1200, "Active candidate"), (3000, "Strategist"),
          (6000, "Search expert")]
-STAGE_NAMES = {ar.SCREEN: "screening", ar.TECH: "technical", ar.FINAL: "final", ar.OFFER: "offer"}
 
 
 def local_day(when: datetime) -> date:
@@ -52,10 +61,12 @@ def monday(d: date) -> date:
 
 
 def tailored_stems(cv_dir: Path) -> set[str]:
-    """Names of tailored CVs (without extension, lower case): "acme_python_developer"."""
+    """Names of tailored CVs in lower case: "acme_python_developer". The company is in the name of the vacancy folder
+    (cv_out/<date>/Acme_Python_Developer/<Name>_…_CV.pdf) or, for older CVs, in the file name."""
     if not cv_dir.exists():
         return set()
-    return {p.stem.lower() for p in cv_dir.rglob("*") if p.suffix in (".md", ".html", ".pdf")}
+    files = [p for p in cv_dir.rglob("*") if p.suffix in (".md", ".html", ".pdf")]
+    return {p.stem.lower() for p in files} | {p.parent.name.lower() for p in files if p.parent != cv_dir}
 
 
 def has_tailored_cv(company: str, stems: set[str]) -> bool:
@@ -74,6 +85,12 @@ class Ledger:
 
     def action_days(self) -> set[date]:
         return {d for book in (self.applies, self.pings, self.stages) for d, names in book.items() if names}
+
+
+def _trend_days(led: Ledger, today: date) -> int:
+    """Days in "Trends": two of the longest periods (the difference from the previous one), or the whole history if longer."""
+    first = pc.first_day(led)
+    return max(2 * max(pc.PERIODS), (today - first).days + 1 if first else 0)
 
 
 def ledger(apps: list[mail.Application]) -> Ledger:
@@ -118,16 +135,6 @@ def _streak_walk(action_days: set[date], today: date) -> tuple[int, list[date]]:
                 run = 0
         d += timedelta(days=1)
     return run, records
-
-
-def workdays_silent(action_days: set[date], today: date) -> int:
-    """How many workdays in a row before today (not including it) had no action at all."""
-    n, d = 0, today - timedelta(days=1)
-    first = min(action_days, default=today)
-    while d >= first and d not in action_days:
-        n += is_workday(d)
-        d -= timedelta(days=1)
-    return n
 
 
 def week_counts(led: Ledger) -> dict[date, int]:
@@ -179,10 +186,12 @@ def _goal_run_records(led: Ledger, goal: int, today: date) -> list[date]:
 
 
 def xp_breakdown(led: Ledger, staged: list[tuple[mail.Application, str]], stems: set[str]) -> dict[str, int]:
-    """XP only for your own actions: an application 10, tailored (there is a CV in cv_out) 20, a ping 5."""
+    """How many times each XP rule fired (keys as in XP): only your own actions.
+    A tailored application is one to a company that has a CV in cv_out."""
     tailored = {app.company for app, _ in staged if has_tailored_cv(app.company, stems)}
-    applies = sum(XP["apply_tailored"] if n in tailored else XP["apply"] for names in led.applies.values() for n in names)
-    return {"applications": applies, "pings": XP["ping"] * sum(len(n) for n in led.pings.values())}
+    applies = [n in tailored for names in led.applies.values() for n in names]
+    return {"apply": applies.count(False), "apply_tailored": applies.count(True),
+            "ping": sum(len(n) for n in led.pings.values())}
 
 
 def rank(xp: int) -> tuple[str, str | None, int]:
@@ -235,31 +244,72 @@ def _dates_in(text: str, base: date) -> list[date]:
     return out
 
 
-def upcoming_interview(apps: list[mail.Application], today: date) -> tuple[str, date] | None:
+class Soon(NamedTuple):
+    """The nearest interview: company, day, stage (stage_label: technical / live coding / system design…), vacancy link."""
+    company: str
+    day: date
+    stage: str = "technical"
+    url: str = ""
+
+
+def vacancy_url(company: str, jobs_dir: Path) -> str:
+    """The company's vacancy link for prep, '' if not found.
+
+    First the latest event with a url in applications_manual.toml; none — the report archive, if the company has
+    exactly one vacancy there (several — we don't guess which one the interview is for)."""
+    from . import manual_apps
+    key = company_key(company)
+    found = [(e["date"], e["url"]) for b in manual_apps.read_manual()["blocks"]
+             if _same_company(company_key(b["company"]), key) for e in b["events"] if e["url"]]
+    if found:
+        return str(max(found)[1])
+    found_jobs = company_vacancies(company, jobs_dir)
+    return found_jobs[0]["url"] if len(found_jobs) == 1 else ""
+
+
+def company_vacancies(company: str, jobs_dir: Path) -> list[dict[str, Any]]:
+    """The company's vacancies from the report archive — no repeats by link, fresh first: {url, title, day, fit}."""
+    key = company_key(company)
+    out: dict[str, dict[str, Any]] = {}
+    for f in sorted(jobs_dir.glob("????-??-??.json"), reverse=True) if jobs_dir.exists() else []:
+        try:
+            jobs = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for j in jobs if isinstance(jobs, list) else []:
+            if (isinstance(j, dict) and j.get("url") and str(j["url"]) not in out
+                    and _same_company(company_key(str(j.get("company") or "")), key)):
+                fit = j.get("fit")
+                out[str(j["url"])] = {"url": str(j["url"]), "title": str(j.get("title") or ""), "day": f.stem,
+                                      "fit": int(fit) if isinstance(fit, int | float) else None}
+    return list(out.values())
+
+
+def upcoming_interview(apps: list[mail.Application], today: date) -> Soon | None:
     """The nearest interview within SOON_DAYS: a stage dated in the future or a date in a letter subject / stage note.
 
     "Tech round moved from 16.11 to 25.11", "Invitation: … @ Wed Nov 25, 2026" -> Nov 25.
     Companies whose last event is a rejection (by letter or by you) are skipped.
     """
-    found: list[tuple[date, str]] = []
+    found: list[tuple[date, str, str]] = []
     for app in apps:
         meaningful = [e for e in app.ordered if e.kind != mail.OTHER]
-        if not meaningful or meaningful[-1].kind in (mail.REJECTED, mail.DECLINED):
+        if not meaningful or meaningful[-1].kind in (mail.REJECTED, mail.DECLINED, mail.PAUSED):
             continue
         for e in meaningful:
             base = local_day(e.when)
             if e.kind != mail.INTERVIEW or ar._CANCELLED_RX.search(e.subject) or (today - base).days > RECENT_STAGE_DAYS:
                 continue
             days = [base, *_dates_in(e.subject, base)]
-            found += [(d, app.company) for d in days if today <= d <= today + timedelta(days=SOON_DAYS)]
+            found += [(d, app.company, e.subject) for d in days if today <= d <= today + timedelta(days=SOON_DAYS)]
     if not found:
         return None
-    d, company = min(found)
-    return company, d
+    d, company, subject = min(found)
+    return Soon(company, d, ar.stage_label(subject))
 
 
-def waiting_long(apps: list[mail.Application], today: date) -> list[str]:
-    """Companies with the "waiting for an answer" status and silence longer than PING_AFTER_DAYS — the longest first.
+def waiting_days(apps: list[mail.Application], today: date) -> list[tuple[str, int]]:
+    """(company, days of silence) with the "waiting for an answer" status and silence longer than PING_AFTER_DAYS — the longest first.
 
     The status is as on the Applications page, but without the applied-index marks (they are not passed here)."""
     now = datetime.combine(today, time(12), tzinfo=UTC)
@@ -268,8 +318,13 @@ def waiting_long(apps: list[mail.Application], today: date) -> list[str]:
         status, _ = ar.effective_status(app, "", now)
         silent = (now - app.last.when).days
         if status == ar.WAITING and silent > PING_AFTER_DAYS:
-            out.append((silent, app.company))
-    return [c for _, c in sorted(out, key=lambda x: (-x[0], x[1]))]
+            out.append((app.company, silent))
+    return sorted(out, key=lambda x: (-x[1], x[0]))
+
+
+def waiting_long(apps: list[mail.Application], today: date) -> list[str]:
+    """Companies from waiting_days — names only."""
+    return [c for c, _ in waiting_days(apps, today)]
 
 
 def _same_company(a: str, b: str) -> bool:
@@ -277,8 +332,16 @@ def _same_company(a: str, b: str) -> bool:
     return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
 
 
-def fit_leads(apps: list[mail.Application], jobs_dir: Path) -> tuple[str, list[str]] | None:
-    """(the day of the latest report, companies with Fit ≥ LEAD_FIT where you haven't applied — best Fit first) or None."""
+@dataclass
+class ReportLeads:
+    """The latest report for "Today": all vacancies, strong ones (Fit ≥ LEAD_FIT) and strong ones without an application to the company."""
+    day: str
+    total: int
+    strong: int
+    jobs: list[dict]  # fit, title, company, where, url — best Fit first
+
+
+def _latest_jobs(jobs_dir: Path) -> tuple[str, list[dict]] | None:
     files = sorted(jobs_dir.glob("????-??-??.json")) if jobs_dir.exists() else []
     if not files:
         return None
@@ -286,17 +349,45 @@ def fit_leads(apps: list[mail.Application], jobs_dir: Path) -> tuple[str, list[s
         jobs = json.loads(files[-1].read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    applied = [k for k in (company_key(a.company) for a in apps) if len(k) >= 3]
+    return files[-1].stem, [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
+
+
+def _applied_keys(apps: list[mail.Application]) -> list[str]:
+    return [k for k in (company_key(a.company) for a in apps) if len(k) >= 3]
+
+
+def report_leads(apps: list[mail.Application], jobs_dir: Path) -> ReportLeads | None:
+    """Strong vacancies of the latest report where you haven't applied — the "Today" list; None — no reports."""
+    latest = _latest_jobs(jobs_dir)
+    if latest is None:
+        return None
+    day, jobs = latest
+    applied = _applied_keys(apps)
+    strong = sorted((j for j in jobs if (j.get("fit") or 0) >= LEAD_FIT), key=lambda j: -(j.get("fit") or 0))
+    out = [{"fit": j.get("fit") or 0, "title": j.get("title") or "", "company": (j.get("company") or "").strip(),
+            "where": short_location(j.get("location") or ""), "url": j.get("url") or ""}
+           for j in strong
+           if not any(_same_company(company_key(j.get("company") or ""), k) for k in applied)]
+    return ReportLeads(day, len(jobs), len(strong), out)
+
+
+def fit_leads(apps: list[mail.Application], jobs_dir: Path) -> tuple[str, list[str]] | None:
+    """(the day of the latest report, companies with Fit ≥ LEAD_FIT where you haven't applied — best Fit first) or None."""
+    latest = _latest_jobs(jobs_dir)
+    if latest is None:
+        return None
+    day, jobs = latest
+    applied = _applied_keys(apps)
     seen: set[str] = set()
     out = []
-    for j in sorted((j for j in jobs if isinstance(j, dict)), key=lambda j: -(j.get("fit") or 0)):
+    for j in sorted(jobs, key=lambda j: -(j.get("fit") or 0)):
         name = (j.get("company") or "").strip()
         key = company_key(name)
         if (j.get("fit") or 0) < LEAD_FIT or not name or key in seen or any(_same_company(key, k) for k in applied):
             continue
         seen.add(key)
         out.append(name)
-    return (files[-1].stem, out) if out else None
+    return (day, out) if out else None
 
 
 # --- The next step of the week ----------------------------------------------------------------
@@ -317,17 +408,53 @@ def _names(items: list[str], n: int = 3) -> str:
     return ", ".join(items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
 
 
-def next_step(today: date, soon: tuple[str, date] | None, waiting: list[str], leads: tuple[str, list[str]] | None,
+# stage -> "what for" and what to review; keys are ar.stage_label labels
+STAGE_PREP: dict[str, tuple[str, str]] = {
+    "screening": ("the screening", "Your pitch, motivation, salary and timing — and questions for the company."),
+    "live coding": ("the live coding", "Warm up on 1–2 tasks out loud: data structures, Python, tests."),
+    "system design": ("the system design round", "Requirements and load, components, storage, bottlenecks — "
+                                                 "and stories about architecture from your own projects."),
+    "code review": ("the code review", "Readability, bugs, tests, security — what you'd tell the author and how."),
+    "take-home": ("the take-home task", "Reread the requirements and agree on deadlines and the submission format."),
+    "final": ("the final round", "Stories about projects and decisions, questions for the team and manager, offer expectations."),
+}
+TECH_PREP = ("the technical round", "Questions about the vacancy, stories about your projects and questions for the team.")
+# the checklist on the prep page for a stage; keys are ar.stage_label labels
+STAGE_CHECKS: dict[str, list[str]] = {
+    "screening": ["A 1–2 minute pitch about yourself for this vacancy", "Why you are looking and why this company",
+                  "Salary expectations and work format", "Notice period", "2–3 questions about the team and the hiring process"],
+    "live coding": ["Think out loud: clarify the task and examples before code", "A simple solution first, then optimize",
+                    "Time and memory complexity", "Edge cases and a couple of tests",
+                    "Warm-up: 1–2 tasks on arrays, dicts, strings"],
+    "system design": ["Clarify functional and non-functional requirements", "Estimate the load: RPS, data volume",
+                      "API and data model", "Components: storage, cache, queues, scaling",
+                      "Bottlenecks, fault tolerance, monitoring", "Your own project as an example: what you chose and why"],
+    "code review": ["Understand what the code is for first, then comment", "Correctness and edge cases",
+                    "Readability, names, structure", "Tests, security, performance",
+                    "Phrase it as suggestions to the author"],
+    "take-home": ["Reread the requirements, write down assumptions", "Agree on deadlines and the submission format",
+                  "README: how to run it and what you didn't finish", "Tests for the main path"],
+    "final": ["Stories about projects and decisions: role, choice, result", "Questions for the manager: goals, team, growth",
+              "Offer and timing expectations", "Why this company — in your own words"],
+}
+TECH_CHECKS = ["The vacancy requirements — what you have and how to prove it (the block below)",
+               "Stories about projects for the vacancy's stack", "Questions for the team: tasks, processes, stack"]
+
+
+def next_step(today: date, soon: Soon | None, waiting: list[str], leads: tuple[str, list[str]] | None,
               goal: int, week_n: int) -> NextStep:
     """Rules by priority, the first that fits: an interview soon -> waiting long for an answer -> strong vacancies
     in the report -> the weekly application goal."""
     if soon:
-        company, when = soon
-        left = (when - today).days
-        on = "today" if left == 0 else "tomorrow" if left == 1 else f"on {short(when)}"
-        return NextStep("interview", "🎤", f"Prepare for the interview with {company} {on}",
-                        "Questions about the vacancy, stories about your projects and questions for the team.",
-                        f"{WEB_URL}/prep", "Open interview prep")
+        left = (soon.day - today).days
+        on = "today" if left == 0 else "tomorrow" if left == 1 else f"on {short(soon.day)}"
+        to, tip = STAGE_PREP.get(soon.stage, TECH_PREP)
+        query = {"company": soon.company, "stage": soon.stage} | ({"url": soon.url} if soon.url else {})
+        link = f"{WEB_URL}/prep?{urlencode(query)}"
+        if not soon.url:
+            tip += " There is no vacancy link in the application — pick a vacancy from the reports on the prep page."
+        return NextStep("interview", "🎤", f"Prepare for {to} with {soon.company} {on}", tip, link,
+                        "Open interview prep")
     if waiting:
         k = min(3, len(waiting))
         return NextStep("ping", "📨", f"Follow up: {plural(k, 'company', 'companies')} silent "
@@ -347,142 +474,6 @@ def next_step(today: date, soon: tuple[str, date] | None, waiting: list[str], le
     return NextStep("goal", "🎯", f"{plural(left, 'application')} left to the weekly goal",
                     f"{week_n} of {goal} so far. A tailored application with a CV from cv_out gives twice the XP.",
                     f"{WEB_URL}/reports", "Open reports")
-
-
-# --- Message of the day ----------------------------------------------------------------------
-# Situation -> templates. Only real numbers and companies from the data are filled in.
-TEMPLATES: dict[str, list[str]] = {
-    "soon_interview": [
-        "{interview_when}: the interview with {interview_company}. Refresh your project stories and questions for them.",
-        "The interview with {interview_company} is {interview_left}. A couple of practice tasks tonight and you're in shape.",
-        "{interview_company} expects you {interview_on}. Reread the vacancy and your CV for it.",
-        "Interview with {interview_company} {interview_on}. Prepare three questions for the team: you're choosing too.",
-    ],
-    "fresh_stage": [
-        "A fresh stage with {stage_company}: you got to the {stage_name} stage. A great sign.",
-        "{stage_company} moves you forward — {stage_name} already. Write down what they asked while you remember.",
-        "A stage with {stage_company} is experience. What from the talk is worth brushing up for the next one?",
-        "{stage_company}: {stage_name}. A good moment to note what worked in the application.",
-    ],
-    "fresh_reject": [
-        "{reject_company} said no. That's about their vacancy, not about you.",
-        "A rejection from {reject_company} — one less company that didn't fit. Next application: for a specific role.",
-        "{reject_company} — a miss. {rejections_text} behind you, and none of them stopped the search.",
-        "A rejection from {reject_company} is a reason to look at fresh vacancies: somewhere the match is stronger.",
-    ],
-    "silence": [
-        "Yesterday was quiet. One tailored application today brings the rhythm back.",
-        "A day without actions happens. Start small: ping a recruiter who has been silent for a while.",
-        "A one-day pause is not a failure. Today one useful step is enough.",
-    ],
-    "long_silence": [
-        "{silence_text} without actions. No need to catch up on everything — one application and the streak is back.",
-        "A pause of {silence_text}. You can come back any day, one step is enough.",
-        "A pause of {silence_text}. Look at fresh vacancies in the report: one will surely catch your eye.",
-    ],
-    "monday": [
-        "A new week, the goal is {goal_text}. Starting with one good application is half the job.",
-        "Monday: the week counter is at zero. Your record is {best_week_text} a week.",
-    ],
-    "streak": [
-        "A streak of {streak_text} in a row. One action today is enough to keep it going.",
-        "{streak_text} in a row with something done. That's what a systematic search looks like.",
-        "A streak of {streak_text}. The best one was {best_streak_text}.",
-    ],
-    "goal_close": [
-        "{left_text} left to the weekly goal. Doable today.",
-        "The week is almost done: {week_n} of {goal}. {left_text} more and the ⭐ is yours.",
-        "{left_text} left to the star of the week. Pick vacancies where the match is the strongest.",
-    ],
-    "goal_done": [
-        "Weekly goal met: {week_n} of {goal}. The ⭐ is yours — from here quality matters more than numbers.",
-        "{week_text} this week — the goal is closed. Time to prepare for interviews.",
-        "The week counts. Now you can put effort into one strong application for a dream vacancy.",
-    ],
-    "near_record": [
-        "The weekly record is {best_week_text}, now {week_n}. {to_record_text} to the record.",
-        "{to_record_text} more and this is your best week.",
-    ],
-    "record": [
-        "This week is your record: {week_text}. Keep it up.",
-    ],
-    "near_goal": [
-        "Badge \"{goal_name}\" ({goal_rarity}): {goal_value} of {goal_target}. Almost there.",
-        "The \"{goal_name}\" badge is within reach: {goal_value} of {goal_target}. Needed: {goal_about}.",
-    ],
-    "near_rank": [
-        "{need_xp} XP to the \"{next_rank}\" rank. One tailored application is 20.",
-        "{need_xp} XP more and you're \"{next_rank}\".",
-    ],
-    "generic": [
-        "You're {rank}: {xp} XP over the whole search. Every tailored application is +20.",
-        "{week_text} of {goal} this week. The quality of an application matters more than the number.",
-        "An application for a specific vacancy gives twice the XP — and twice the chances.",
-        "Stars for weeks with the goal met: {stars}.",
-        "A job search is a marathon. Today one useful step is enough.",
-    ],
-}
-URGENT = ("soon_interview", "fresh_stage", "fresh_reject")
-
-QUOTES = [
-    "Slow and steady wins the race.",
-    "Little by little, a little becomes a lot.",
-    "Constant dripping wears away the stone.",
-    "Nothing ventured, nothing gained.",
-    "The eyes are afraid, but the hands do the work.",
-    "Well begun is half done.",
-    "The only one who makes no mistakes is the one who does nothing.",
-    "Better to try and regret than to regret not trying.",
-    "A journey of a thousand miles begins with a single step. — Lao Tzu",
-    "Falling is no shame. Staying down is.",
-    "Failure is simply the opportunity to begin again, this time more intelligently. — Henry Ford",
-    "Success is going from failure to failure without losing enthusiasm.",
-    "Do what you must, come what may.",
-    "Those who want to find a way, those who don't find an excuse.",
-    "Don't be afraid of going slowly, be afraid of standing still.",
-    "Sleep on it: the morning is wiser than the evening.",
-    "Measure twice, cut once.",
-    "One good application beats ten sent blindly.",
-    "A rejection is an answer to a question, not a verdict.",
-    "Every \"no\" brings you closer to a \"yes\".",
-    "An interview is a conversation of two sides: you're choosing too.",
-    "A strong CV is one written for the vacancy, not about everything at once.",
-    "The market is not about you personally. It's about a match at the right moment.",
-    "Rhythm beats bursts.",
-    "A small step every workday is hundreds of steps a year.",
-    "Your experience hasn't gone anywhere. The right people just haven't seen it yet.",
-    "Good code is written in iterations. A good search too.",
-    "No answer is an answer too. Move on.",
-    "Today's application is tomorrow's interview.",
-    "Mistakes in an interview are a free lesson before the next one.",
-    "Don't compare your first step with someone else's tenth.",
-    "Weekends are for rest. The streak doesn't break because of them.",
-    "The best time to send an application was yesterday. The next best is today.",
-    "Calm is a skill too. Especially in a technical round.",
-    "What matters is not how many applications went out, but how many hit the target.",
-    "Every interview makes the next one easier.",
-    "If it's hard, you're climbing uphill.",
-    "Done is better than perfect.",
-    "Luck favors the prepared.",
-]
-QUOTE_EVERY_DAYS = 3
-
-
-def message_of_day(ctx: dict, situations: list[str], today: date) -> str:
-    """A template from the situations that fit today; urgent ones (an interview, a fresh stage, a rejection) first.
-
-    The choice is deterministic by date: a page rebuilt later in the day shows the same message.
-    """
-    urgent = [s for s in situations if s in URGENT]
-    pool_keys = urgent or [s for s in situations if s != "generic"] or ["generic"]
-    pool = [t for s in pool_keys for t in TEMPLATES[s]]
-    return random.Random(today.toordinal()).choice(pool).format(**ctx)
-
-
-def quote_of_day(today: date) -> str | None:
-    """A quote once every QUOTE_EVERY_DAYS days; the order cycles by date."""
-    n = today.toordinal()
-    return QUOTES[(n // QUOTE_EVERY_DAYS) % len(QUOTES)] if n % QUOTE_EVERY_DAYS == 0 else None
 
 
 # --- Badges ---------------------------------------------------------------------------------
@@ -563,10 +554,8 @@ def goal_stats(led: Ledger, staged: list[tuple[mail.Application, str]], stems: s
                 counts[key] += 1
                 if days:
                     reached[key].append(days[min(pick, len(days) - 1)] if pick >= 0 else days[-1])
-    first_reject: dict[str, date] = {}
-    for d in sorted(led.rejects):
-        for n in led.rejects[d]:
-            first_reject.setdefault(n, d)
+    # rejections as in "Trends": one company per day is one (rejections for different vacancies on different days count separately)
+    reject_days = sorted(d for d, names in led.rejects.items() for _ in names)
     ice = [d for d in (_first_reply_after_ping(a) for a, _ in staged) if d]
     _, streak_records = _streak_walk(led.action_days(), today)
     run_records = _goal_run_records(led, goal, today)
@@ -575,7 +564,7 @@ def goal_stats(led: Ledger, staged: list[tuple[mail.Application, str]], stems: s
         **counts,
         "best_streak": len(streak_records),
         "goal_run": len(run_records),
-        "rejections": len(first_reject),
+        "rejections": len(reject_days),
         "icebreakers": len(ice),
         "rate": round(100 * counts["screens"] / len(applied)) if len(applied) >= MIN_APPLIES_FOR_RATE else 0,
     }
@@ -583,7 +572,7 @@ def goal_stats(led: Ledger, staged: list[tuple[mail.Application, str]], stems: s
         "tailored": [d for d in sorted(led.applies) for n in led.applies[d] if n in tailored],
         **{k: sorted(v) for k, v in reached.items()},
         "best_streak": streak_records, "goal_run": run_records,
-        "rejections": sorted(first_reject.values()), "icebreakers": sorted(ice), "rate": [],
+        "rejections": reject_days, "icebreakers": sorted(ice), "rate": [],
     }
     return stats, dates
 
@@ -669,21 +658,27 @@ class Game:
     best_week: int
     best_week_start: date | None
     stars: int
+    goal_run: int  # weeks in a row with the goal met (the current week doesn't break the run)
+    best_goal_run: int
     streak: int
     best_streak: int
     xp: int
-    xp_parts: dict[str, int]
+    xp_counts: dict[str, int]  # XP rule -> how many times it fired
     rank: str
     next_rank: str | None
     need_xp: int
     progress: float
     heat: list[list[pc.HexDay | None]]  # weeks (columns) × days Mon–Sun; None — the day hasn't come yet
     daily: list[dict]  # events by day over 2 × the longest chart period (to compare with the previous one)
+    applied_companies: dict[str, int]  # a "Trends" period -> distinct companies applied to
+    reject_lags: list[int]  # days from application to rejection — one per rejection (the histogram)
+    insights: list[si.Insight]  # conclusions of "Search analytics"
+    fit_rows: list[si.FitRow]  # vacancy Fit -> outcome
+    weeks: dict[date, int]  # Monday -> applications that week (goal weeks by period)
     badges: list[Badge]
     step: NextStep
     wins: list[Win]
-    message: str
-    quote: str | None
+    processes: list[iv.Process] = field(default_factory=list)  # hiring processes by meeting
 
 
 def build(today: date, staged: list[tuple[mail.Application, str]], goal: int | None = None,
@@ -701,86 +696,32 @@ def build(today: date, staged: list[tuple[mail.Application, str]], goal: int | N
     this_week = monday(today)
     week_n = weeks.get(this_week, 0)
     best_week = max(weeks.values(), default=0)
-    stars, _, _ = goal_weeks(weeks, goal, today)
+    stars, best_goal_run, goal_run = goal_weeks(weeks, goal, today)
     stems = tailored_stems(cv_dir or CV_DIR)
-    parts = xp_breakdown(led, staged, stems)
-    xp = sum(parts.values())
+    counts = xp_breakdown(led, staged, stems)
+    xp = sum(XP[k] * n for k, n in counts.items())
     rank_name, next_rank, need = rank(xp)
     stats, dates = goal_stats(led, staged, stems, today, goal)
-    rejections = stats["rejections"]
     got = badges(stats, dates)
 
     soon = upcoming_interview(apps, today)
-    step = next_step(today, soon, waiting_long(apps, today), fit_leads(apps, jobs_dir or JOBS_DIR), goal, week_n)
-
-    # --- situations for the message of the day ---
-    ctx: dict = {
-        "goal": goal, "goal_text": plural(goal, "application"), "week_n": week_n,
-        "week_text": plural(week_n, "application"),
-        "best_week_text": plural(best_week, "application"),
-        "left_text": plural(goal - week_n, "application"),
-        "streak_text": plural(streak, "workday"),
-        "best_streak_text": plural(best_streak, "day"),
-        "xp": xp, "rank": rank_name, "next_rank": next_rank or "", "need_xp": need, "stars": stars,
-        "rejections": rejections, "rejections_text": plural(rejections, "rejection"),
-    }
-    situations = ["generic"]
-    silent = workdays_silent(days, today) if days else 0
-    if silent >= 3:
-        situations.append("long_silence")
-        ctx["silence_text"] = plural(silent, "workday")
-    elif silent >= 1:
-        situations.append("silence")
-    if today.weekday() == 0 and week_n == 0:
-        situations.append("monday")
-    if streak >= 2:
-        situations.append("streak")
-    if week_n >= goal:
-        situations.append("goal_done")
-    elif goal - week_n <= 2:
-        situations.append("goal_close")
-    if 0 < week_n == best_week:
-        situations.append("record")
-    elif week_n > 0 and best_week - week_n <= 2:
-        situations.append("near_record")
-        ctx["to_record_text"] = plural(best_week - week_n + 1, "application")
-    close = sorted((b for b in got if not b.earned and b.value > 0 and b.value >= 0.8 * b.target),
-                   key=lambda b: b.rarity)
-    if close:
-        b = close[0]  # the easiest of the almost earned
-        situations.append("near_goal")
-        ctx |= {"goal_name": f"{b.icon} {b.name}", "goal_rarity": RARITIES[b.rarity], "goal_about": b.about,
-                "goal_value": f"{b.value}{b.unit}", "goal_target": f"{b.target}{b.unit}"}
-    if next_rank and need <= 50:
-        situations.append("near_rank")
-    recent = [today - timedelta(days=i) for i in range(FRESH_DAYS)]
-    rejected = [n for d in recent for n in sorted(led.rejects.get(d, ()))]
-    if rejected:
-        situations.append("fresh_reject")
-        ctx["reject_company"] = rejected[0]
-    stage_of = {a.company: s for a, s in staged}
-    staged_now = [n for d in recent for n in sorted(led.stages.get(d, ())) if stage_of.get(n) in STAGE_NAMES]
-    if staged_now:
-        situations.append("fresh_stage")
-        ctx["stage_company"] = staged_now[0]
-        ctx["stage_name"] = STAGE_NAMES[stage_of[staged_now[0]]]
     if soon:
-        situations.append("soon_interview")
-        company, when = soon
-        left = (when - today).days
-        ctx["interview_company"] = company
-        ctx["interview_when"] = "Today" if left == 0 else "Tomorrow" if left == 1 else short(when)
-        ctx["interview_on"] = "today" if left == 0 else "tomorrow" if left == 1 else f"on {short(when)}"
-        ctx["interview_left"] = "today" if left == 0 else "in " + plural(left, "day")
+        soon = soon._replace(url=vacancy_url(soon.company, jobs_dir or JOBS_DIR))
+    step = next_step(today, soon, waiting_long(apps, today), fit_leads(apps, jobs_dir or JOBS_DIR), goal, week_n)
+    outs = si.outcomes(staged, si.fit_by_company(jobs_dir or JOBS_DIR), today)
 
+    daily = pc.daily(led, today, _trend_days(led, today))
+    periods = pc.trend_periods(daily)
     return Game(
         today=today, goal=goal, week_n=week_n, best_week=best_week,
         best_week_start=max(weeks, key=lambda w: (weeks[w], w)) if weeks else None, stars=stars,
-        streak=streak, best_streak=best_streak, xp=xp, xp_parts=parts, rank=rank_name, next_rank=next_rank,
-        need_xp=need, progress=rank_progress(xp), heat=pc.hex_grid(led, today),
-        daily=pc.daily(led, today, 2 * max(pc.PERIODS)), badges=got, step=step,
+        goal_run=goal_run, best_goal_run=best_goal_run,
+        streak=streak, best_streak=best_streak, xp=xp, xp_counts=counts, rank=rank_name, next_rank=next_rank,
+        need_xp=need, progress=rank_progress(xp), heat=pc.hex_grid(led, today), weeks=dict(weeks),
+        daily=daily, applied_companies=pc.applied_companies(led, today, periods), reject_lags=pc.reject_lags(led),
+        insights=si.insights(outs, staged), fit_rows=si.fit_rows(outs), badges=got, step=step,
+        processes=[p for a, _ in staged for p in iv.processes(a, today)],
         wins=recent_wins(today, led, staged, got, weeks, streak_records),
-        message=message_of_day(ctx, situations, today), quote=quote_of_day(today),
     )
 
 
@@ -791,32 +732,41 @@ CSS = """
 /* blocks — like .card of the UI (web/static/app.css): card background, border, radius, spacing from the scale */
 .game { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-1);
         padding: var(--sp-4); margin: 0 0 var(--sp-4); }
-.game h2 { font-size: var(--fs-lg); font-weight: var(--fw-medium); margin: 0 0 var(--sp-3); }
+/* the block caption — like h2 of the UI (web/static/app.css): small, caps, muted */
+.game h2 { font-size: var(--fs-sm); font-weight: var(--fw-medium); margin: 0 0 var(--sp-3); text-transform: uppercase;
+           letter-spacing: .04em; color: var(--muted); }
+.game h2 .small { margin-left: var(--sp-2); text-transform: none; letter-spacing: normal; font-weight: normal; }  /* a counter in the heading — not in caps */
 .game .meter { height: 6px; background: var(--track); border-radius: var(--r-pill); overflow: hidden;
                margin-top: var(--sp-1); }
 .game .meter > div { height: 100%; background: var(--accent); }
-.game .meter.goal > div { background: var(--ok); }
-/* hero: rank and XP, streak, message of the day */
-.game.hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3) var(--sp-5); align-items: start; }
-.game.hero .rank { font-size: var(--fs-xl); font-weight: var(--fw-bold); }
-.game.hero .xp { max-width: 360px; }
-.game.hero .streak { text-align: right; }
-.game.hero .streak[data-tip]::after { left: auto; right: 0; text-align: left; }  /* at the right edge — to the left */
-.game.hero .streak b { font-size: var(--fs-xl); }
-.game.hero .msg { grid-column: 1 / -1; font-size: var(--fs-lg); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
-.game.hero .quote { color: var(--muted); font-style: italic; font-size: var(--fs-sm); margin-left: var(--sp-1); }
-/* next step */
-.game.next .title { font-size: var(--fs-lg); font-weight: var(--fw-medium); }
-.game.next .detail { margin: var(--sp-1) 0 var(--sp-3); }
-.game.next .go { display: inline-flex; align-items: center; height: var(--ctl-h); padding: 0 var(--ctl-px);
-                 border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); text-decoration: none;
-                 font-weight: var(--fw-medium); }
-.game.next .week { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
-.game.next .week .meter { max-width: 360px; }
+/* the header as a strip, like "Reports": the body without padding, blocks inside .page */
+body.prog { padding: 0; }
+.prog .topbar { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5);
+                border-bottom: 1px solid var(--line); }
+.prog .topbar h1 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-bold); }
+.prog .topbar .sp { flex: 1; }
+.prog .page { padding: var(--sp-4) var(--sp-5) var(--sp-6); }
+/* four tiles on top: rank, streak, week, goal weeks */
+.stats4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.stats4 .game { margin: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.stats4 .lbl { font-size: var(--fs-xs); color: var(--muted); }
+.stats4 .v { font-size: var(--fs-xl); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.stats4 .v.name { font-size: var(--fs-lg); }
+.stats4 .meter { margin: var(--sp-1) 0; }
+@media (max-width: 640px) { .stats4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* "Where XP comes from" and wins — side by side, the same height */
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); margin: 0 0 var(--sp-4); }
+.pair > .game { margin: 0; }
+@media (max-width: 800px) { .pair { grid-template-columns: 1fr; } }
+.game table.xp { width: 100%; margin: 0; }
+.game table.xp .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.game table.xp tfoot td { font-weight: var(--fw-bold); border-bottom: 0; }
 /* wins */
 .game .wins { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
 .game .wins li { display: flex; gap: var(--sp-2); align-items: baseline; }
 .game .wins .when { margin-left: auto; white-space: nowrap; }
+.pair summary b { font-size: var(--fs-sm); font-weight: var(--fw-medium); text-transform: uppercase;
+                  letter-spacing: .04em; color: var(--muted); }
 /* badge collection */
 .game .badges { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2);
                 grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
@@ -832,10 +782,20 @@ CSS = """
 .game details { margin-top: var(--sp-3); }
 .game details > summary { cursor: pointer; color: var(--accent); }
 .game details > .badges { margin-top: var(--sp-3); }
+/* badges: one showcase row is visible, "All badges" expands the other rows */
+.game.ach > .badges { grid-auto-rows: 0; grid-template-rows: auto; row-gap: 0; overflow: hidden; }
+.game.ach:has(> details[open]) > .badges { grid-auto-rows: auto; row-gap: var(--sp-2); overflow: visible; }
+.game.ach > .badges > .badge { min-height: 0; }
+.game.ach { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+.game.ach > .badges { grid-column: 1 / -1; }
+.game.ach > details { margin: 0; }
+.game.ach > details > summary { list-style: none; font-size: var(--fs-sm); }
+.game.ach > details > summary::-webkit-details-marker { display: none; }
+.game.ach > details[open] .more, .game.ach > details:not([open]) .less { display: none; }
+details.game.folding > summary { display: flex; gap: var(--sp-2); align-items: baseline; }
+details.game.folding[open] > summary { margin-bottom: var(--sp-3); }
 details.game > summary { font-weight: var(--fw-medium); }
 @media (max-width: 600px) {
-  .game.hero { grid-template-columns: 1fr; }
-  .game.hero .streak { text-align: left; }
   .game .badges { grid-template-columns: 1fr; }
 }
 """
@@ -850,48 +810,51 @@ try {
   if (Array.isArray(seen)) got.forEach(el => { if (!seen.includes(el.dataset.badge)) el.classList.add('fresh'); });
   localStorage.setItem(KEY, JSON.stringify(got.map(el => el.dataset.badge)));
 } catch (e) { /* no localStorage — just no "new" mark */ }
+// collapsed blocks with data-fold ("All badges") remember whether they are open
+document.querySelectorAll('details[data-fold]').forEach(d => {
+  const key = 'jobhunter.progress.open.' + d.dataset.fold;
+  try { const v = localStorage.getItem(key); if (v === '1' || v === '0') d.open = v === '1'; } catch (e) { /* no storage */ }
+  d.addEventListener('toggle', () => { try { localStorage.setItem(key, d.open ? '1' : '0'); } catch (e) { /* no storage */ } });
+});
 </script>"""
 
-def hero_html(g: Game) -> str:
-    """The main block: rank, XP with a bar to the next one, streak, message of the day."""
-    xp_title = ("Experience over the whole search — only for your own actions: "
-                + ", ".join(f"{k} {v}" for k, v in g.xp_parts.items())
-                + ". An application 10 XP, tailored (there is a CV in cv_out) 20, a ping to a recruiter 5. "
+def _stat(label: str, value: str, sub: str, tip: str, meter: str = "", cls: str = "v") -> str:
+    return (f'<div class="game" data-tip="{_e(tip)}" tabindex="0"><div class="lbl">{_e(label)}</div>'
+            f'<div class="{cls}">{value}</div>{meter}<div class="small">{sub}</div></div>')
+
+
+def stats_html(g: Game) -> str:
+    """Four tiles on top: rank with XP, streak of workdays, week vs the goal, goal weeks in a row."""
+    xp_title = ("Experience over the whole search — only for your own actions, by the rules in \"Where XP comes from\". "
                 "Stages, offers and rejections are employer decisions: they are in Recent wins, not in XP")
-    next_line = f"{g.need_xp} XP to \"{_e(g.next_rank)}\"" if g.next_rank else "the highest rank"
+    next_line = f"{g.need_xp} to \"{_e(g.next_rank)}\"" if g.next_rank else "the highest rank"
     streak_title = ("Workdays in a row with at least one action: an application, a stage or a ping to a recruiter. "
-                    f"Saturday and Sunday don't break the streak. The best streak is {g.best_streak}.")
-    quote = f'<span class="quote">"{_e(g.quote)}"</span>' if g.quote else ""
-    return (
-        '<section class="game hero">'
-        f'<div class="xp" data-tip="{_e(xp_title)}" tabindex="0"><div class="rank">🎖️ {_e(g.rank)}</div>'
-        f'<div class="meter"><div style="width:{round(100 * g.progress)}%"></div></div>'
-        f'<span class="small">{g.xp} XP · {next_line}</span></div>'
-        f'<div class="streak" data-tip="{_e(streak_title)}" tabindex="0">🔥 <b>{g.streak}</b>'
-        f'<div class="small">{"workday" if g.streak == 1 else "workdays"} in a row</div></div>'
-        f'<div class="msg">💬 {_e(g.message)}{quote}</div>'
-        "</section>"
-    )
-
-
-def next_html(g: Game) -> str:
-    """One next step and the weekly application goal."""
-    s = g.step
-    link = f'<a class="go" href="{_e(s.link)}" target="_top">{_e(s.link_text)}</a>' if s.link else ""
-    detail = f'<div class="detail small">{_e(s.detail)}</div>' if s.detail else ""
+                    "Saturday and Sunday don't break the streak.")
     goal_pct = min(100, round(100 * g.week_n / g.goal)) if g.goal else 100
     goal_title = (f"Applications this week (one company per day — one application). "
-                  f"Reach {g.goal} and the week gets a ⭐.")
-    week = ("" if s.kind == "goal" else
-            f'<div class="week small" data-tip="{_e(goal_title)}" tabindex="0">Week: <b>{g.week_n} of {g.goal}</b> '
-            f'applications<div class="meter goal"><div style="width:{goal_pct}%"></div></div></div>')
-    if s.kind == "goal":
-        link += (f'<div class="meter goal" style="max-width:360px;margin-top:var(--sp-3)">'
-                 f'<div style="width:{goal_pct}%"></div></div>')
+                  f"Reach {g.goal} and the week counts.")
+    run_title = (f"Weeks in a row with {g.goal}+ applications; the current week doesn't break the run. "
+                 f"Weeks like that in total — {g.stars}.")
+    best_week = f" · record — {g.best_week}" if g.best_week else ""
     return (
-        '<section class="game next"><h2>Next step</h2>'
-        f'<div class="title">{s.icon} {_e(s.title)}</div>{detail}{link}{week}</section>'
+        '<div class="stats4">'
+        + _stat("Rank", _e(g.rank), f"{g.xp} XP · {next_line}", xp_title,
+                f'<div class="meter"><div style="width:{round(100 * g.progress)}%"></div></div>', "v name")
+        + _stat("Workday streak", str(g.streak), f"best — {g.best_streak} · weekends don't break it", streak_title)
+        + _stat("Week", f"{g.week_n} / {g.goal}", f"applications{best_week}", goal_title,
+                f'<div class="meter"><div style="width:{goal_pct}%"></div></div>')
+        + _stat("Goal weeks in a row", str(g.goal_run), f"record — {g.best_goal_run}", run_title)
+        + "</div>"
     )
+
+
+def xp_html(g: Game) -> str:
+    """"Where XP comes from": the rule, weight × times, points; at the bottom — the same total as in the rank tile."""
+    rows = "".join(f'<tr><td>{XP_LABELS[k]}</td><td class="n">{XP[k]} × {n}</td><td class="n">{XP[k] * n}</td></tr>'
+                   for k, n in g.xp_counts.items())
+    return ('<section class="game"><h2>Where XP comes from</h2><table class="xp">'
+            f'<tbody>{rows}</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">{g.xp}</td></tr></tfoot>'
+            "</table></section>")
 
 
 def wins_html(g: Game) -> str:
@@ -901,12 +864,15 @@ def wins_html(g: Game) -> str:
         body = f'<ul class="wins">{items}</ul>'
     else:
         body = f'<div class="small">No events in {WINS_DAYS} days yet — the next application may be the first.</div>'
-    return f'<section class="game"><h2>Recent wins</h2>{body}</section>'
+    count = f"{len(g.wins)} in {WINS_DAYS} days" if g.wins else f"empty in {WINS_DAYS} days"
+    # a plain block, like "Where XP comes from" next to it: it doesn't collapse (once collapsed it stayed hidden)
+    return (f'<section class="game"><h2>Recent wins <span class="small">{_e(count)}</span></h2>'
+            f'{body}</section>')
 
 
 def _badge_html(b: Badge) -> str:
     pct = round(100 * b.ratio)
-    state = (f"✅ {b.earned_on.isoformat()}" if b.earned_on else "✅ earned") if b.earned else \
+    state = (f"✅ {short(b.earned_on)}" if b.earned_on else "✅ earned") if b.earned else \
         f"{b.value}{b.unit} of {b.target}{b.unit}"
     meter = "" if b.earned else f'<div class="meter"><div style="width:{pct}%"></div></div>'
     return (f'<li class="badge{"" if b.earned else " off"}" data-badge="{_e(b.name)}" data-tip="{_e(b.about)}" tabindex="0">'
@@ -916,25 +882,28 @@ def _badge_html(b: Badge) -> str:
 
 
 def badges_html(g: Game) -> str:
-    """The collection: up to SHOWCASE badges on the main screen, the rest under a collapsed "All badges"."""
+    """The collection as one list: the showcase first, one row visible; "All badges" expands the rest (CSS)."""
     shown = showcase(g.badges)
     rest = [b for b in g.badges if b not in shown]
     rest.sort(key=lambda b: (not b.earned, b.rarity, -b.ratio))
     done = sum(b.earned for b in g.badges)
-    more = (f'<details><summary>All badges ({done} of {len(g.badges)})</summary>'
-            f'<ul class="badges">{"".join(_badge_html(b) for b in rest)}</ul></details>') if rest else ""
+    # the toggle is in the heading row, on the right: an expanded list grows down while "Collapse ▴" stays on top
     return (f'<section class="game ach"><h2>Badges · {done} of {len(g.badges)}</h2>'
-            f'<ul class="badges">{"".join(_badge_html(b) for b in shown)}</ul>{more}</section>')
+            f'<details data-fold="badges"><summary><span class="more">All badges ({done} of {len(g.badges)}) ▾</span>'
+            f'<span class="less">Collapse ▴</span></summary></details>'
+            f'<ul class="badges">{"".join(_badge_html(b) for b in shown + rest)}</ul></section>')
 
 
-def activity_html(g: Game) -> str:
-    """The hex map over pc.HEX_WEEKS weeks and the summary (the streak is in the main block): busiest day, goal weeks, weekly record."""
-    extra = [("Weeks with the goal ⭐", f'{g.stars} <span class="small">({g.goal}+ applications)</span>')]
-    if g.best_week_start:
-        end = g.best_week_start + timedelta(days=6)
-        extra.append(("Weekly record", f"{_e(plural(g.best_week, 'application'))} "
-                                       f'<span class="small">{short(g.best_week_start)}–{short(end)}</span>'))
-    return pc.hexes_html(g.heat, g.today, extra)
+def analytics_html(g: Game) -> str:
+    """"Search analytics" at the bottom of the page, collapsed: conclusions, interviews, Fit vs outcome, days to rejection — as cards."""
+    todo = sum(c.tone == "warn" for c in g.insights)
+    hint = f"{plural(todo, 'conclusion')} — something to fix" if todo else "conclusions and charts"
+    parts = (si.insights_html(g.insights), iv.html(g.processes), si.fit_table_html(g.fit_rows),
+             pc.lags_html(g.reject_lags))
+    body = "".join(f"<section class='an-card'>{x}</section>" for x in parts if x)  # each section — its own card
+    return ('<details class="game more analytics"><summary><b>Search analytics</b>'
+            f'<span class="small">{_e(hint)}</span></summary>'
+            f"{body}</details>")
 
 
 def page(today: date, staged: list[tuple[mail.Application, str]]) -> str:
@@ -943,8 +912,10 @@ def page(today: date, staged: list[tuple[mail.Application, str]]) -> str:
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        f"<title>Progress — {today.isoformat()}</title>{THEME_JS}<style>{_CSS}{CSS}{pc.CSS}</style></head><body>"
-        f"<h1>Search progress — {today.isoformat()}</h1>"
-        f"{hero_html(g)}{next_html(g)}{pc.trend_html(g.daily)}{activity_html(g)}{wins_html(g)}{badges_html(g)}"
+        f"<title>Progress — {today.isoformat()}</title>{THEME_JS}<style>{_CSS}{CSS}{pc.CSS}{si.CSS}{iv.CSS}</style></head>"
+        "<body class='prog'>"
+        f'<header class="topbar"><h1>Progress</h1><span class="sp"></span><span class="muted small">as of {short(today)}</span></header>'
+        f'<div class="page">{stats_html(g)}{pc.year_html(g.heat, g.today)}{pc.trend_html(g.daily, g.applied_companies)}'
+        f'<div class="pair">{xp_html(g)}{wins_html(g)}</div>{badges_html(g)}{analytics_html(g)}</div>'
         f"{SCRIPT}{pc.SCRIPT}</body></html>"
     )

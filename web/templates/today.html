@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% import "_icons.html" as ic %}
+{% block title %}Today · job-hunter{% endblock %}
+{% set DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] %}
+{% set STEP_ICON = {"interview": "mic", "ping": "mail", "leads": "search", "goal": "chart"} %}
+{% block content %}
+{% call ui.page_head("Today", ctx=DAYS[now.weekday()] ~ ", " ~ now.strftime("%d.%m")) %}
+  <span class="page-actions">
+    {{ ui.run_extras() }}
+    <button data-run="all" data-skips="mail telegram freehire aggregators"
+      title="Mail, then vacancies; the “skip …” checkboxes are the ones ticked on the Pipeline page">Start run</button>
+    <a class="btn primary" href="{{ '/reports?file=jobs_' ~ leads.day ~ '.html&mode=new' if leads else '/reports' }}"
+      title="The latest report, “New” filter: vacancies that were not in earlier runs">Review new</a>
+  </span>
+{% endcall %}
+
+{# run progress, only while it runs; stages, checkboxes and the feed are on the Pipeline page. Driven by pipeline.js #}
+<section class="card run-strip" id="run-strip" aria-live="polite">
+  <div class="run-strip-head">
+    <span class="eyebrow" id="script">—</span><b id="headline">Loading state…</b>
+    <span class="muted small" id="subline"></span>
+    <a class="btn sm ghost push" href="/pipeline">Pipeline →</a>
+    <button class="sm danger" id="stop-btn" hidden title="Stop the whole run, including the next scripts in the queue. What this run collected is not saved">⏹ Stop</button>
+  </div>
+  <div class="overall-bar"><i id="overall-fill"></i></div>
+  <div class="overall-meta"><span id="overall-pct"></span><span id="overall-eta"></span></div>
+</section>
+
+<section class="card callout">
+  {{ ic.icon(STEP_ICON.get(step.kind, "flow")) }}
+  <div><b>Next step: {{ step.title }}</b>
+    {% if step.detail %}<div class="muted small">{{ step.detail }}</div>{% endif %}</div>
+  {% if step.link %}<a class="btn push" href="{{ step.link }}">{{ step.link_text }}</a>{% endif %}
+</section>
+
+<div class="cols-2">
+  <div class="tile kpi"><span>Vacancies in report</span><b>{{ leads.total if leads else "—" }}</b>
+    <span>{% if leads %}Fit ≥ {{ lead_fit }}: {{ leads.strong }}{% else %}no reports yet{% endif %}</span></div>
+  <div class="tile kpi"><span>Applications this week</span><b>{{ week.n }} / {{ week.goal }}</b>
+    <div class="bar"><i style="width: {{ [100 * week.n / week.goal, 100] | min | round(1) if week.goal else 0 }}%"></i></div></div>
+</div>
+
+{# gamification here is one line with a "Progress →" link; badges, wins and analytics are there #}
+<section class="card rank-strip">
+  {{ ic.icon("chart") }}<b>{{ rank.name }}</b>
+  <span class="muted">streak {{ streak.now }} (best {{ streak.best }}) ·
+    {% if rank.next %}{{ rank.need }} XP to “{{ rank.next }}”{% else %}top rank{% endif %}</span>
+  <div class="bar"><i style="width: {{ (100 * rank.progress) | round(1) }}%"></i></div>
+  <a class="push small" href="/progress">Progress →</a>
+</section>
+
+<div class="cols-rail">
+  <section class="card">
+    {% call ui.card_head("Strong vacancies · Fit ≥ " ~ lead_fit) %}{% if leads %}<span class="muted small">not applied, report for {{ leads.day|ddmm }}</span>{% endif %}{% endcall %}
+    {% if leads and leads.jobs %}
+    <div class="list">
+      {% for j in leads.jobs %}
+      <div class="li"><span class="fit hi">{{ j.fit }}</span>
+        <a class="title" href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>
+        <span class="muted">{{ j.company }}{% if j.where %} · {{ j.where }}{% endif %}</span></div>
+      {% endfor %}
+    </div>
+    <a class="small" href="/reports?file=jobs_{{ leads.day }}.html">{% if leads.more > leads.jobs | length %}{{ leads.more - leads.jobs | length }} more not applied — {% endif %}all {{ leads.total }} in the report →</a>
+    {% elif leads %}
+    {{ ui.empty("No strong vacancies without an application", "Everything with Fit ≥ " ~ lead_fit ~ " has been handled — see the full report.") }}
+    {% else %}
+    {{ ui.empty("No reports yet", "Start a run — vacancies will appear here.") }}
+    {% endif %}
+  </section>
+
+  <section class="card">
+    {{ ui.card_head("Upcoming calls") }}
+    <ul class="today-calls" id="calls"><li class="muted">loading…</li></ul>
+    <div class="muted small" id="calls-note"></div>
+    {{ ui.card_head("Silent for over 7 days") }}
+    {% if waiting %}
+    <div class="list">
+      {% for company, days in waiting[:6] %}<div class="li">{{ company }}<span class="m">{{ days }} d</span></div>{% endfor %}
+    </div>
+    {% if waiting | length > 6 %}<div class="muted small card-note">and {{ waiting | length - 6 }} more</div>{% endif %}
+    {% else %}<div class="muted small">none</div>{% endif %}
+    <a class="small" href="/applications">All applications →</a>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/pipeline.js?v={{ v }}"></script>
+<script src="/static/today.js?v={{ v }}"></script>
+{% endblock %}

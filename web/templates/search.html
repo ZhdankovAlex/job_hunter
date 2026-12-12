@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Search settings · job-hunter{% endblock %}
+{% block content %}
+{% set lead %}Everything that affects which vacancies are downloaded and how they are scored. It does not affect the CV and letters:
+  those are set in Profile. Changes apply from the <b>next run</b>.{% endset %}
+{% call ui.page_head("Search settings", lead=lead, ctx="applies from the next run") %}
+  <nav class="pf-tabs">
+    <button type="button" data-tab="skills">Scoring skills <span class="pf-count">{{ skills|length }}</span></button>
+    <button type="button" data-tab="companies">Companies <span class="pf-count">{{ companies.companies|length }}</span></button>
+    <button type="button" data-tab="filters">Filters and sources</button>
+  </nav>
+{% endcall %}
+
+<div data-pane="skills" hidden>
+<p class="muted small">A vacancy's score is built from skills: the weight of every skill found in the vacancy is summed
+  (plus adjustments for title, location and so on). A negative weight is a penalty: it pushes vacancies
+  with an unwanted technology down. Edits are written to <code>profile_overrides.json</code>; <code>profile.toml</code>
+  is not changed. The skills printed in the CV are in Profile, the “Skills” tab.
+  {% if day %}Share is among the {{ relevant }} matching vacancies of the report for {{ day|ddmm }}.{% endif %}</p>
+
+<div class="row">
+  <form id="add" class="form-inline add-skill grow">
+    <input name="name" placeholder="Name, e.g. ClickHouse" aria-label="Skill name" required>
+    <input name="pattern" placeholder="Regex, e.g. \bclickhouse\b" aria-label="Regex" required class="mono">
+    <input name="weight" type="number" value="2" min="-30" max="30" title="weight; negative is a penalty" aria-label="Weight">
+    <button class="primary" type="submit">Add</button>
+  </form>
+  <input id="q" type="search" placeholder="Search by name…" aria-label="Search skills">
+</div>
+<div class="status" id="add-status" role="status"></div>
+
+<section class="card">
+  <div class="table-wrap">
+  <table class="data skills" id="skill-table">
+    <thead><tr><th>On</th><th>Skill</th><th>Pattern</th><th class="num">Weight</th><th class="num">In vacancies</th><th></th></tr></thead>
+    <tbody>
+    {% for s in skills|sort(attribute="weight", reverse=true) %}
+    <tr data-name="{{ s.name }}" class="{{ 'off' if s.disabled }}">
+      <td><input type="checkbox" class="on" {{ '' if s.disabled else 'checked' }} title="count it in the score"></td>
+      <td><b>{{ s.name }}</b>{% if s.added %} <span class="tag accent">custom</span>{% endif %}{% if s.invalid %} <span class="bad small">invalid pattern</span>{% endif %}</td>
+      <td class="small muted mono">{{ s.pattern }}</td>
+      <td class="num"><input type="number" class="w" min="-30" max="30" value="{{ s.weight }}">
+        {% if s.weight != s.base_weight and not s.added %}<div class="small muted">was {{ s.base_weight }}</div>{% endif %}</td>
+      <td class="num nowrap"><div class="mini"><i style="width:{{ s.share }}%"></i></div><span class="small">{{ s.share }}% · {{ s.matches }}</span></td>
+      <td>{% if s.added %}<button class="reset sm danger" title="delete the custom skill">delete</button>
+        {% elif s.weight != s.base_weight or s.disabled %}<button class="reset sm" title="restore as in profile.toml">reset</button>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+</div>
+
+{% set banned = conf.fields|selectattr("key", "equalto", "banned_companies")|first %}
+<div data-pane="companies" hidden>
+<p class="muted small">The list of companies whose career pages and ATS boards are crawled (<code>{{ companies.file }}</code>):
+  a priority score 0–3, industries and brands (a vacancy under a brand counts for the company). Comments and groups
+  stay in the file. “Staffing” is a line in <code>{{ staffing.file }}</code>: those vacancies go to the Staffing list.</p>
+
+<section class="card" id="company-card">
+  {{ ui.card_head("Company") }}
+  <form id="company-form" class="form">
+    <input type="hidden" name="old">
+    <div class="row3">
+      {% call ui.field("Name") %}<input name="name" required maxlength="120">{% endcall %}
+      {% call ui.field("Priority score, 0–3") %}<select name="score">{% for i in range(4) %}<option>{{ i }}</option>{% endfor %}</select>{% endcall %}
+      {% call ui.field("Brands, comma-separated") %}<input name="brands" placeholder="Brand A, Brand B">{% endcall %}
+    </div>
+    {% call ui.field("Note (VERIFY … is a flag in the report)") %}<input name="note" maxlength="300">{% endcall %}
+    <div class="field">Industries
+      <div class="form-inline">{% for ind in companies.industries %}<label class="check"><input type="checkbox" name="ind" value="{{ ind }}"> {{ ind }}</label>{% endfor %}</div></div>
+    {% call ui.form_actions("company-status") %}
+      <span class="form-opts"><label class="check"><input type="checkbox" name="staffing"> staffing (outsourcing, agency)</label></span>
+      <button type="button" id="company-delete" class="danger" hidden>Delete</button>
+      <button type="button" id="company-new">New</button>
+      <button class="primary" type="submit">Save</button>
+    {% endcall %}
+  </form>
+</section>
+
+<section class="card">
+  {% call ui.card_head("Companies", companies.companies|length) %}<input id="cq" type="search" placeholder="Search by name, note, industry…">{% endcall %}
+  <div class="table-wrap">
+  <table class="data" id="company-table">
+    <thead><tr><th>Company</th><th class="num">Score</th><th>Industries</th><th>Brands</th><th>Note</th><th></th></tr></thead>
+    <tbody>
+    {% for c in companies.companies %}
+    <tr data-company="{{ c|tojson|forceescape }}">
+      <td><b>{{ c.name }}</b>{% if c.staffing %} <span class="tag">staffing</span>{% endif %}</td>
+      <td class="num">{{ c.score }}</td>
+      <td class="small">{{ c.industries|join(", ") }}</td>
+      <td class="small">{{ c.brands|join(", ") }}</td>
+      <td class="small muted">{{ c.note }}</td>
+      <td><button type="button" class="sm edit">edit</button></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="cols-2">
+<section class="card">
+  {{ ui.card_head("Ban list") }}
+  <p class="muted small">Vacancies from these companies are shown nowhere: not in the report, not on Companies
+    (<code>banned_companies</code> in <code>{{ conf.file }}</code>). A brand under another name goes on its own line.</p>
+  <form id="banned-form" class="form">
+    <textarea name="banned" rows="8" placeholder="One company per line">{{ (banned.value if banned else [])|join("\n") }}</textarea>
+    {% call ui.form_actions("banned-status") %}<button class="primary" type="submit"{{ ' disabled' if not banned }}>Save</button>{% endcall %}
+  </form>
+</section>
+<section class="card">
+  {% call ui.card_head("Staffing companies") %}<span class="small muted">{{ staffing.names }} names · {{ staffing.patterns }} patterns</span>{% endcall %}
+  <p class="muted small">A line is a staffing company name (case and punctuation don't matter), <code>re: pattern</code> is a regex
+    on the company name, <code>#</code> is a comment.</p>
+  <form id="staffing-form" class="form">
+    <textarea name="text" rows="8" class="mono" spellcheck="false">{{ staffing.text }}</textarea>
+    {% call ui.form_actions("staffing-status") %}<button class="primary" type="submit">Save</button>{% endcall %}
+  </form>
+</section>
+</div>
+</div>
+
+<div data-pane="filters" hidden>
+<p class="muted small">Keys of <code>{{ conf.file }}</code>: what to show in the report and where to download from. Comments and order
+  in the file stay; the whole file is validated before writing, and on an error the file is not touched. Applies from the next run.
+  {% if conf.file != "settings.toml" %}There is no own <code>settings.toml</code> yet: the first edit creates it from the example.{% endif %}</p>
+{% if conf.error %}<p class="bad">The settings file cannot be read, so editing from here is unavailable:</p><pre class="small">{{ conf.error }}</pre>{% endif %}
+{% if conf.fields %}
+<section class="card">
+  {{ ui.card_head("Filters and priorities") }}
+  <form id="fields-form" class="form">
+    <div class="row2">
+    {% for f in conf.fields if f.key != "banned_companies" %}
+      {% if f.kind == "bool" %}
+      <label class="check"><input type="checkbox" name="{{ f.key }}" data-kind="bool" {{ 'checked' if f.value }}> {{ f.label }}</label>
+      {% elif f.kind == "list" %}
+      {% call ui.field(f.label) %}<textarea name="{{ f.key }}" data-kind="list" rows="3" placeholder="one per line">{{ f.value|join("\n") }}</textarea>{% endcall %}
+      {% else %}
+      {% call ui.field(f.label) %}<input name="{{ f.key }}" data-kind="{{ f.kind }}" {{ 'type=number' if f.kind in ('int', 'float') }} value="{{ f.value }}">{% endcall %}
+      {% endif %}
+    {% endfor %}
+    </div>
+    {% call ui.form_actions("fields-status") %}<button class="primary" type="submit">Save</button>{% endcall %}
+  </form>
+</section>
+{% for s in conf.sections %}
+<section class="card">
+  {% call ui.card_head(s.label) %}<code class="small">[{{ s.key }}]</code>{% endcall %}
+  <form class="form section-form" data-key="{{ s.key }}">
+    <textarea name="toml" class="mono" spellcheck="false" rows="{{ [[s.toml.count('\n') + 1, 4]|max, 24]|min }}"
+      placeholder="[{{ s.key }}] … empty: no section, defaults apply">{{ s.toml }}</textarea>
+    {% call ui.form_actions() %}<span class="status" role="status"></span><button class="primary" type="submit">Save</button>{% endcall %}
+  </form>
+</section>
+{% endfor %}
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+// page tabs; the open one is in the address (#skills), and a link opens that one
+const tabs = [...document.querySelectorAll('.pf-tabs button')].map(b => b.dataset.tab);
+function showTab(name) {
+  document.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== name; });
+  document.querySelectorAll('.pf-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  history.replaceState(null, '', '#' + name);
+}
+document.querySelectorAll('.pf-tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+showTab(tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : tabs[0]);
+
+const api = (url, method, body) => fetch(url, { method, headers: { 'Content-Type': 'application/json' },
+  body: body ? JSON.stringify(body) : undefined }).then(async r => { if (!r.ok) throw new Error((await r.json()).detail); return r.json(); });
+const enc = encodeURIComponent;
+document.querySelectorAll('#skill-table tbody tr').forEach(tr => {
+  const name = tr.dataset.name;
+  tr.querySelector('.on').addEventListener('change', e => api(`/api/skills/${enc(name)}`, 'PUT', { disabled: !e.target.checked })
+    .then(() => tr.classList.toggle('off', !e.target.checked)).catch(err => alert(err.message)));
+  tr.querySelector('.w').addEventListener('change', e => api(`/api/skills/${enc(name)}`, 'PUT', { weight: Number(e.target.value) })
+    .then(() => e.target.classList.add('saved')).catch(err => alert(err.message)));
+  const reset = tr.querySelector('.reset');
+  if (reset) reset.addEventListener('click', () => api(`/api/skills/${enc(name)}`, 'DELETE').then(() => location.reload()));
+});
+document.getElementById('add').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target;
+  api('/api/skills', 'POST', { name: f.name.value.trim(), pattern: f.pattern.value, weight: Number(f.weight.value) })
+    .then(() => location.reload()).catch(err => document.getElementById('add-status').textContent = '⚠️ ' + err.message);
+});
+const q = document.getElementById('q');
+q.addEventListener('input', () => document.querySelectorAll('#skill-table tbody tr').forEach(tr =>
+  tr.hidden = !tr.dataset.name.toLowerCase().includes(q.value.trim().toLowerCase())));
+</script>
+<script src="/static/search.js?v={{ v }}"></script>
+{% endblock %}

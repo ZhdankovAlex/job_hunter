@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss">
+  <channel>
+    <title>We Work Remotely: Back-End Programming Jobs</title>
+    <link>https://weworkremotely.com/categories/remote-back-end-programming-jobs</link>
+    <item>
+      <title>Acme Labs: Senior Python Engineer</title>
+      <region>Anywhere in the World</region>
+      <country>🇺🇸 United States of America</country>
+      <state></state>
+      <skills></skills>
+      <category>Back-End Programming</category>
+      <type>Full-Time</type>
+      <description>
+&lt;p&gt;&lt;strong&gt;Headquarters:&lt;/strong&gt; Remote&lt;/p&gt;
+&lt;p&gt;We build APIs in Python with FastAPI and PostgreSQL.&lt;/p&gt;
+      </description>
+      <pubDate>Tue, 01 Dec 2026 18:33:49 +0000</pubDate>
+      <expires_at>Thu, 31 Dec 2026 18:33:49 +0000</expires_at>
+      <guid>https://weworkremotely.com/remote-jobs/acme-labs-senior-python-engineer</guid>
+      <link>https://weworkremotely.com/remote-jobs/acme-labs-senior-python-engineer</link>
+    </item>
+    <item>
+      <title>Globex: Backend Engineer</title>
+      <region>USA Only</region>
+      <country>🇺🇸 United States of America</country>
+      <state></state>
+      <skills></skills>
+      <category>Back-End Programming</category>
+      <type>Contract</type>
+      <description>&lt;p&gt;Django, Celery.&lt;/p&gt;</description>
+      <pubDate>Mon, 30 Nov 2026 10:00:00 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/globex-backend-engineer</guid>
+      <link>https://weworkremotely.com/remote-jobs/globex-backend-engineer</link>
+    </item>
+    <item>
+      <title>Initech: Senior Product Designer</title>
+      <region>Anywhere in the World</region>
+      <type>Full-Time</type>
+      <description>&lt;p&gt;Figma.&lt;/p&gt;</description>
+      <pubDate>Mon, 30 Nov 2026 09:00:00 +0000</pubDate>
+      <link>https://weworkremotely.com/remote-jobs/initech-senior-product-designer</link>
+    </item>
+  </channel>
+</rss>

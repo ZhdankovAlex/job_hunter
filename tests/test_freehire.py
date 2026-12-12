@@ -63,3 +63,11 @@ def test_prepare_rejects_foreign_onsite():
                               description="Onsite in Austin." + TEXT, enrichment={"category": "backend"}), "A")
     assert not freehire.prepare(job)
     assert job.reject.startswith("location")
+
+
+def test_empty_url_falls_back_to_apply_url():
+    # some records have an empty url: the report used to show an "original()" link to the report itself
+    go = "https://freehire.me/api/v1/go/acme-python?src=web"
+    assert freehire.to_job(raw(url="", apply_url=go), "A").url == go
+    assert freehire.to_job(raw(url=None, apply_url=go), "A").url == go
+    assert freehire.to_job(raw(apply_url=go), "A").url == "https://acme.example/jobs/1?ref=x"  # the original wins

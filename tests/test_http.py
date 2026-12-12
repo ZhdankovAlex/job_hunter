@@ -64,3 +64,35 @@ def test_network_is_blocked_in_tests():
 
     with pytest.raises(RuntimeError, match="FakeHttp"):
         socket.create_connection(("192.0.2.1", 80), timeout=1)
+
+
+def test_rate_limited_host_is_disabled_once(client, monkeypatch, caplog):
+    """After three requests in a row with 429 the host is turned off: one log line, then HostSkipped
+    without a network call (ATS discovery skips the platform quietly on it)."""
+    monkeypatch.setattr(http_mod, "cancel", type("C", (), {"wait": lambda self, s: False, "is_set": lambda self: False})())
+    h, session = client(lambda url: 429)
+    with caplog.at_level("WARNING"):
+        for slug in ("a", "b", "c"):
+            with pytest.raises(http_mod.FetchError, match="HTTP 429"):
+                h.get(f"https://api.lever.co/v0/postings/{slug}")
+        calls = len(session.calls)
+        with pytest.raises(http_mod.HostSkipped):
+            h.get("https://api.lever.co/v0/postings/d")
+    assert len(session.calls) == calls
+    assert sum("api.lever.co" in r.getMessage() and "429" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_html_without_charset_is_read_as_utf8(monkeypatch):
+    """text/html without a charset: requests takes ISO-8859-1 and breaks Cyrillic and other non-Latin text."""
+    def answer(charset):
+        r = requests.Response()
+        r.status_code, r._content = 200, "<p>Привет, мир</p>".encode()
+        r.headers["Content-Type"] = "text/html" + charset
+        r.encoding = requests.utils.get_encoding_from_headers(r.headers)  # as in the requests adapter
+        return r
+
+    h = http_mod.Http(min_interval=0)
+    h._robots["ok.example"] = http_mod._Robots("", "")
+    for charset in ("", "; charset=utf-8"):
+        monkeypatch.setattr(h, "_session", lambda c=charset: type("S", (), {"request": lambda *a, **k: answer(c)})())
+        assert h.get("https://ok.example/job").text == "<p>Привет, мир</p>"

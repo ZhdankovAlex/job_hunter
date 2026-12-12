@@ -75,6 +75,10 @@ class Boards(_Section):
     justjoin_url: str = ""
     remotecom_query: str = ""
     remotecom_pages: int = 3
+    web3career_url: str = ""
+    web3career_pages: int = 3
+    euremotejobs_sitemap: str = ""
+    euremotejobs_max_details: int = 40
 
 
 class Bigtech(_Section):
@@ -155,6 +159,7 @@ class Settings(_Section):
     any_country: bool = False
     exclude_countries: Words = []
     referral_companies: Words = []
+    banned_companies: Words = []
     blocked_urls: Words = []
     relocation_enabled: bool = True
     country_bound_remote: bool = True

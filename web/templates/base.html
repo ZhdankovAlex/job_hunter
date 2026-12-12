@@ -4,72 +4,144 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}job-hunter{% endblock %}</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔍</text></svg>">
+<link rel="icon" id="favicon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a91a0' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='12' r='7.5'/><path d='M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22'/><circle cx='12' cy='12' r='2.4' fill='%238b7cf6' stroke='none'/></svg>">
 <link rel="stylesheet" href="/static/tokens.css?v={{ v }}">
 <link rel="stylesheet" href="/static/app.css?v={{ v }}">
 <script>
-  // before rendering, so the panel does not "jump": is it collapsed (the user's choice in localStorage)
+  // before first paint so the sidebar doesn't "jump": whether it is collapsed (the user's choice, in localStorage)
   try { if (localStorage.getItem('nav-collapsed') === '1') document.documentElement.classList.add('nav-collapsed'); } catch (e) {}
-  // the theme — also before rendering, or the page flashes the system one: light / dark from localStorage, no entry — system
-  try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  // the theme too, before first paint, or the page flashes dark: light / system from localStorage, nothing stored means dark
+  try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'system') document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
 </head>
+{% import "_icons.html" as ic %}
+{# sidebar item: a section with one page is a link; otherwise the section label and all its pages under it (the sidebar
+   is flat, nothing collapses); a {% call %} adds extra items under the pages (in "Settings", the theme button) #}
+{% macro nav_section(sec) %}{% set key, label, icon, pages = sec %}{% set cur = section and section[0] == key %}
+    {% if pages|length == 1 %}{{ nav_page(pages[0]) }}
+    {% else %}
+    <div class="nav-sec{{ ' cur' if cur }}" data-sec="{{ key }}">
+      <div class="nav-sec-label nav-label">{{ label }}</div>
+      {% for p in pages %}{{ nav_page(p) }}{% endfor %}{{ caller() if caller }}
+    </div>
+    {% endif %}{% endmacro %}
+{% macro nav_page(p) %}{% set key, label, icon = p %}
+      <a href="/{{ key }}" class="{{ 'on' if key == active }}" title="{{ label }}"{{ ' aria-current="page"'|safe if key == active }}>
+        {{ ic.icon(icon) }}<span class="nav-label">{{ label }}</span>
+        {%- if nav_counts and nav_counts.get(key) %}<span class="nav-count nav-label">{{ nav_counts[key] }}</span>{% endif %}
+      </a>{% endmacro %}
 <body class="{% block body_class %}{% endblock %}">
 <aside class="sidenav">
   <a class="brand" href="/" title="job-hunter">
-    <span class="brand-ic" aria-hidden="true">🔍</span>
-    <span class="nav-label">job-hunter</span>
+    {{ ic.logo(20) }}<span class="nav-label">job-hunter</span>
   </a>
+  <button class="nav-toggle cmdk-btn" id="cmdk-open" type="button" title="Go to page (Ctrl+K)" aria-label="Go to page (Ctrl+K)">
+    {{ ic.icon("search") }}<span class="nav-label">Go to</span><kbd class="nav-label">Ctrl K</kbd>
+  </button>
   <nav>
-    {% for key, label, icon in nav %}
-    <a href="/{{ key }}" class="{{ 'on' if key == active }}" title="{{ label }}">
-      <span class="nav-ic" aria-hidden="true">{{ icon }}</span><span class="nav-label">{{ label }}</span>
-    </a>
+    {% for sec in nav %}{{ nav_section(sec) }}
     {% endfor %}
   </nav>
   <div class="sidenav-foot">
+    <nav>{% call nav_section(settings_nav) %}
+        <button class="nav-toggle" id="theme-toggle" type="button" title="Theme: dark / light / system" aria-label="Theme: dark / light / system">
+          {% for k, name in [("dark", "moon"), ("light", "sun"), ("system", "theme")] %}{{ ic.icon(name, "theme-ic theme-" ~ k) }}{% endfor %}<span class="nav-label" id="theme-label">Theme: dark</span>
+        </button>{% endcall %}
+    </nav>
     <span class="run-pill" id="run-pill" hidden><i class="pulse"></i><span class="nav-label" id="run-pill-text"></span></span>
-    <button class="nav-toggle" id="theme-toggle" type="button" title="Theme: system / light / dark" aria-label="Theme: system / light / dark">
-      <span class="nav-ic" aria-hidden="true" id="theme-ic">◐</span><span class="nav-label" id="theme-label">Theme: system</span>
-    </button>
-    <button class="nav-toggle" id="nav-toggle" type="button" title="Collapse / expand the panel" aria-label="Collapse / expand the panel">
-      <span class="nav-ic" aria-hidden="true">«</span><span class="nav-label">Collapse</span>
+    <button class="nav-toggle" id="nav-toggle" type="button" title="Collapse / expand the sidebar" aria-label="Collapse / expand the sidebar">
+      {{ ic.icon("collapse") }}<span class="nav-label">Collapse</span>
     </button>
   </div>
 </aside>
 <main class="{% block main_class %}page{% endblock %}">
 {% block content %}{% endblock %}
 </main>
+{# Ctrl+K: jump to any sidebar page by its label; the list is the same NAV and SETTINGS as in the sidebar #}
+<dialog class="cmdk" id="cmdk" aria-label="Go to page">
+  <input type="search" id="cmdk-q" placeholder="Go to…" aria-label="Page" autocomplete="off">
+  <ul id="cmdk-list" role="listbox"></ul>
+</dialog>
+<script id="cmdk-pages" type="application/json">{{ (nav + [settings_nav]) | tojson }}</script>
 <script>
 document.getElementById('nav-toggle').addEventListener('click', () => {
   const on = document.documentElement.classList.toggle('nav-collapsed');
   try { localStorage.setItem('nav-collapsed', on ? '1' : '0'); } catch (e) {}
 });
-// theme: cycles system → light → dark; reports in frames (reports/*.html) catch the storage event and
+// theme: cycles dark → light → system; reports in frames (reports/*.html) catch the storage event and
 // switch together with the UI
 (() => {
-  const THEMES = { system: ['◐', 'system'], light: ['☀', 'light'], dark: ['☾', 'dark'] };
-  const ORDER = ['system', 'light', 'dark'];
+  // the theme icon is CSS driven by data-theme (.theme-ic in app.css); only the label is set here
+  const THEMES = { dark: 'dark', light: 'light', system: 'system' };
+  const ORDER = ['dark', 'light', 'system'];
   const root = document.documentElement;
-  const show = () => {
-    const [ic, name] = THEMES[root.dataset.theme || 'system'];
-    document.getElementById('theme-ic').textContent = ic;
-    document.getElementById('theme-label').textContent = 'Theme: ' + name;
-  };
+  const show = () => { document.getElementById('theme-label').textContent = 'Theme: ' + THEMES[root.dataset.theme || 'dark']; };
   const apply = (t) => {
-    if (t === 'light' || t === 'dark') root.dataset.theme = t; else delete root.dataset.theme;
+    if (t === 'light' || t === 'system') root.dataset.theme = t; else delete root.dataset.theme;
     show();
   };
   document.getElementById('theme-toggle').addEventListener('click', () => {
-    const next = ORDER[(ORDER.indexOf(root.dataset.theme || 'system') + 1) % ORDER.length];
+    const next = ORDER[(ORDER.indexOf(root.dataset.theme || 'dark') + 1) % ORDER.length];
     apply(next);
-    try { if (next === 'system') localStorage.removeItem('theme'); else localStorage.setItem('theme', next); } catch (e) {}
+    try { if (next === 'dark') localStorage.removeItem('theme'); else localStorage.setItem('theme', next); } catch (e) {}
   });
   addEventListener('storage', (e) => { if (e.key === 'theme' || e.key === null) apply(e.newValue); });
   show();
 })();
+// Ctrl+K: a field that filters by page and section label, ↑/↓ select, Enter goes, Esc closes (<dialog>)
+(() => {
+  const dlg = document.getElementById('cmdk'), q = document.getElementById('cmdk-q'), ul = document.getElementById('cmdk-list');
+  // [{key, label, sec}] from sections [key, label, icon, pages]; a one-page section does not repeat its label
+  const PAGES = JSON.parse(document.getElementById('cmdk-pages').textContent)
+    .flatMap(([, sec, , pages]) => pages.map(([key, label]) => ({ key, label, sec: pages.length > 1 ? sec : '' })));
+  let shown = PAGES, act = 0;
+  const draw = () => {
+    const s = q.value.trim().toLowerCase();
+    shown = PAGES.filter(p => (p.label + ' ' + p.sec).toLowerCase().includes(s));
+    act = Math.min(act, Math.max(shown.length - 1, 0));
+    ul.replaceChildren(...shown.map((p, i) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === act));
+      li.innerHTML = '<span></span><span class="cmdk-sec"></span>';
+      li.firstChild.textContent = p.label;
+      li.lastChild.textContent = p.sec;
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); go(i); });
+      return li;
+    }));
+    if (!shown.length) ul.innerHTML = '<li class="cmdk-none">No such page</li>';
+    ul.children[act]?.scrollIntoView({ block: 'nearest' });
+  };
+  const go = (i) => { if (shown[i]) location.href = '/' + shown[i].key; };
+  const open = () => { if (dlg.open) return dlg.close(); q.value = ''; act = 0; draw(); dlg.showModal(); q.focus(); };
+  const hotkey = (e) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyK') { e.preventDefault(); open(); } };
+  document.getElementById('cmdk-open').addEventListener('click', open);
+  addEventListener('keydown', hotkey);
+  // reports and previews live in same-origin frames: the key works when focus is inside a frame too
+  const hook = (f) => { try { f.contentWindow.addEventListener('keydown', hotkey); } catch (e) {} };
+  document.querySelectorAll('iframe').forEach(f => { hook(f); f.addEventListener('load', () => hook(f)); });
+  q.addEventListener('input', () => { act = 0; draw(); });
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      act = Math.max(0, Math.min(shown.length - 1, act + (e.key === 'ArrowDown' ? 1 : -1)));
+      draw();
+    } else if (e.key === 'Enter') { e.preventDefault(); go(act); }
+  });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });  // click outside the dialog
+})();
+</script>
+<script>
+// "?" hints (ui.help): an outside click or Esc closes the open one
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('details.help[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelectorAll('details.help[open]').forEach((d) => { d.open = false; });
+});
 </script>
 <script src="/static/pill.js?v={{ v }}"></script>
+<script src="/static/mini.js?v={{ v }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

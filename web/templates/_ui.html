@@ -1,28 +1,41 @@
-{#- Design system macros: markup that repeats across pages. Import in a page template:
+{#- Design-system macros: repeated page markup. Import in a page template:
       {% import "_ui.html" as ui %}
-    Component styles — web/static/app.css, the "components" section; rules — docs/web-ui.md, "Design system". -#}
+    Component styles: web/static/app.css, section "components"; rules: docs/web-ui.md, "Design system". -#}
 
-{#- Page header: h1, a counter, a lead (lead — a string or {% set lead %}…{% endset %}).
-    The {% call %} body goes into the title row after h1: the page's toggles, filters and actions
-    (<div class="page-actions"> — pushed to the right). -#}
-{% macro page_head(title, count=none, lead=none) -%}
+{#- "?" hint: the text opens on click over the page and closes on an outside click or Esc (base.html) -#}
+{% macro help(text, label="What this is and where the data comes from") -%}
+<details class="help"><summary title="{{ label }}" aria-label="{{ label }}">?</summary><div class="help-body">{{ text }}</div></details>
+{%- endmacro %}
+
+{#- Page header, one line: h1, then in grey "count · context" (ctx) on the same baseline, then "?" with an explanation (lead: a string
+    or {% set lead %}…{% endset %}). The {% call %} content follows on the same line: toggles,
+    filters and page actions (<div class="page-actions"> is pushed right). -#}
+{% macro page_head(title, count=none, lead=none, ctx=none) -%}
 <header class="page-head">
-  <div class="page-title"><h1>{{ title }}{% if count is not none %} <span class="count">{{ count }}</span>{% endif %}</h1>
+  <div class="page-title"><div class="page-name"><h1>{{ title }}</h1>
+    {%- if count is not none or ctx %}<span class="page-ctx">
+      {%- if count is not none %}<span class="count">{{ count }}</span>{% endif %}
+      {%- if count is not none and ctx %} · {% endif %}{{ ctx or "" }}</span>{% endif %}
+    {%- if lead %}{{ help(lead) }}{% endif %}</div>
     {%- if caller is defined %}{{ caller() }}{% endif %}</div>
-  {%- if lead %}
-  <p class="lead">{{ lead }}</p>
-  {%- endif %}
 </header>
 {%- endmacro %}
 
-{#- Card header: h2 and a counter on the left, the {% call %} body (search, card actions) — on the right -#}
+{#- Next to "Start run": a link to allow notifications and the mini-window button. Hidden until mini.js sees
+    the browser can do it (Document PiP is Chrome and Edge only; permission not asked yet) -#}
+{% macro run_extras() -%}
+<button type="button" class="link-btn" data-notify hidden title="System notification when the run finishes or fails">notify when the run ends</button>
+<button type="button" class="ghost" data-mini hidden title="Run progress in a small always-on-top window; it closes if this tab navigates to another page">⧉ Mini window</button>
+{%- endmacro %}
+
+{#- Card header: h2 and count on the left, the {% call %} content (search, card actions) on the right -#}
 {% macro card_head(title, count=none) -%}
 <div class="card-head"><h2>{{ title }}{% if count is not none %} <span class="count">{{ count }}</span>{% endif %}</h2>
   {%- if caller is defined %}{{ caller() }}{% endif %}</div>
 {%- endmacro %}
 
-{#- Form actions — bottom right: a status (id for JS), then the buttons from {% call %}, the main one last.
-    Build checkboxes and radios — in <span class="form-opts"> inside the call: they go to the left -#}
+{#- Form actions, bottom right: status (id for JS), then the buttons from {% call %}, the main one last.
+    Build checkboxes and radios go in <span class="form-opts"> inside the call: they sit on the left -#}
 {% macro form_actions(status_id=none) -%}
 <div class="form-actions">
   {%- if status_id %}<span class="status" id="{{ status_id }}" role="status"></span>{% endif %}
@@ -30,7 +43,7 @@
 </div>
 {%- endmacro %}
 
-{#- A field with the label on top: {% call ui.field("Company") %}<input name="company">{% endcall %} -#}
+{#- Field with a label on top: {% call ui.field("Company") %}<input name="company">{% endcall %} -#}
 {% macro field(label, cls="") -%}
 <label class="field{{ ' ' ~ cls if cls }}">{{ label }} {{ caller() }}</label>
 {%- endmacro %}

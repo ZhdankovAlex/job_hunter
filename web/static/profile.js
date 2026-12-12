@@ -1,15 +1,17 @@
-// Profile: tabs Header / Summary / Experience / Education. Items are compact rows, edited on click.
-// State — objects as in the API (/api/profile, /api/cv-base/*); extra (keys the form does not show)
-// is kept in the object and sent back as it was.
+// Profile: the tabs "Header / Summary / Experience (jobs and projects) / Skills / Education".
+// Items are compact rows, edited on click.
+// State is objects as in the API (/api/profile, /api/cv-base/*); extra (keys the form does not show)
+// is kept in the object and goes back as it was.
 const cvData = JSON.parse(document.getElementById('cv-data').textContent);
-const state = { summary: cvData.summary, jobs: cvData.experience.jobs };
+const state = { summary: cvData.summary, jobs: cvData.experience.jobs, projects: cvData.projects.projects,
+  groups: cvData.skills.groups };
 let editing = null;  // the item object open for editing
 
-// Editing an item: Done or a click outside it — collapse, edits stay; Cancel or Esc — restore it as it was
-// before opening (a new item is removed on cancel). Saving to the file — only with the Save button.
+// Editing an item: "Done" or a click outside the item collapses it, the edits stay; "Cancel" or Esc restores it as it was
+// before opening (a new item is removed on cancel). Saving to the file is only the "Save" button.
 let edit = null;  // { item, snapshot, rerender, list, isNew }
 function openEdit(item, rerender, list = null, isNew = false) {
-  if (edit && edit.item !== item && edit.rerender !== rerender) finishEdit();  // the open item is in another list
+  if (edit && edit.item !== item && edit.rerender !== rerender) finishEdit();  // an open item in another list
   edit = { item, snapshot: structuredClone(item), rerender, list, isNew };
   editing = item;
   rerender();
@@ -30,7 +32,7 @@ function cancelEdit() {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && edit) { e.preventDefault(); cancelEdit(); } });
 document.addEventListener('mousedown', e => {
-  // outside items (empty space, headers, Summary fields) — collapse; a click on another item opens it itself
+  // outside the items (empty space, headings, Summary fields): collapse; a click on another item opens it by itself
   if (edit && !e.target.closest('.pf-item, .pf-tabs, button[type=submit]')) finishEdit();
 });
 
@@ -44,26 +46,27 @@ const parseCsv = text => text.split(',').map(s => s.trim()).filter(Boolean);
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 
-// --- tabs ---------------------------------------------------------------------------------------------------
+// --- tabs ---------------------------------------------------------------------------------------------
 function showTab(name) {
   document.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== name; });
   document.querySelectorAll('.pf-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
-  // one Save button right of the tabs — for the open tab (the button's form attribute)
+  // one "Save" button to the right of the tabs, for the open tab (the button's form attribute)
   document.querySelectorAll('.pf-save [data-for]').forEach(n => { n.hidden = n.dataset.for !== name; });
   history.replaceState(null, '', '#' + name);
 }
 document.querySelectorAll('.pf-tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-showTab(['head', 'summary', 'exp', 'edu'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'head');
+showTab(['head', 'summary', 'exp', 'skills', 'edu'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'head');
 
-// --- unsaved changes ----------------------------------------------------------------------------------------
-const dirty = { summary: false, exp: false };
+// --- unsaved changes -------------------------------------------------------------------------------
+const dirty = { summary: false, exp: false, skills: false };
+const statusIds = { summary: 'summary-status', exp: 'experience-status', skills: 'skills-status' };
 function markDirty(which) {
   dirty[which] = true;
-  document.getElementById(which === 'summary' ? 'summary-status' : 'experience-status').textContent = '● not saved';
+  document.getElementById(statusIds[which]).textContent = '● not saved';
 }
-window.addEventListener('beforeunload', e => { if (dirty.summary || dirty.exp) e.preventDefault(); });
+window.addEventListener('beforeunload', e => { if (Object.values(dirty).some(Boolean)) e.preventDefault(); });
 
-// --- fields -------------------------------------------------------------------------------------------------
+// --- fields ------------------------------------------------------------------------------------------------
 function field(label, obj, key, kind, onChange, attrs = {}) {
   const input = kind === 'area' || kind === 'lines' ? el('textarea', { rows: attrs.rows || 2 }) : el('input', attrs);
   if (kind === 'number') input.type = 'number';
@@ -96,7 +99,7 @@ const iconBtn = (text, title, fn, disabled = false) => {
   return b;
 };
 
-// --- drag and drop: a row is grabbed by the ⋮⋮ handle and dropped above or below another row of the same list ---
+// --- drag and drop: a row is taken by the ⋮⋮ handle and dropped above or below another row of the same list --------
 let drag = null;  // { list, index }
 function sortable(node, handle, list, i, onMove) {
   handle.addEventListener('mousedown', () => { node.draggable = true; });
@@ -105,7 +108,7 @@ function sortable(node, handle, list, i, onMove) {
     e.stopPropagation();
     drag = { list, index: i };
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', '');  // Firefox does not start dragging without data
+    e.dataTransfer.setData('text/plain', '');  // Firefox does not start a drag without data
     setTimeout(() => node.classList.add('pf-dragging'), 0);
   });
   node.addEventListener('dragend', () => {
@@ -116,7 +119,7 @@ function sortable(node, handle, list, i, onMove) {
   });
   const after = e => { const r = node.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
   node.addEventListener('dragover', e => {
-    if (!drag || drag.list !== list) return;  // no moving an item to another list (another workplace)
+    if (!drag || drag.list !== list) return;  // we do not move an item to another list (another job)
     e.preventDefault();
     e.stopPropagation();
     node.classList.toggle('pf-drop-after', after(e));
@@ -139,13 +142,13 @@ function sortable(node, handle, list, i, onMove) {
 }
 const handle = () => el('span', { className: 'pf-handle', textContent: '⋮⋮', title: 'drag up or down' });
 
-// --- an item row: an achievement or an experience bullet ----------------------------------------------------
+// --- an item row: an achievement or an experience bullet -------------------------------------------------------------
 // opts: { variantKey, variantLabel, what, rerender, changed }
 function itemRow(list, i, opts) {
   const item = list[i];
   const { rerender, changed } = opts;
   const change = () => { changed(); };
-  const pin = iconBtn('📌', item.pin ? 'in every version — unpin' : 'pin: in every version of the CV',
+  const pin = iconBtn('📌', item.pin ? 'in every version: unpin' : 'pin: in every CV version',
     () => { item.pin = !item.pin; changed(); rerender(); });
   pin.classList.add('pf-pin');
   if (item.pin) pin.classList.add('on');
@@ -166,15 +169,15 @@ function itemRow(list, i, opts) {
   if (editing === item) {
     const text = field('', item, 'text', 'area', change, { rows: 3 });
     const topics = field('', item, 'topics', 'csv', change, { placeholder: 'api, sql, performance' });
-    const done = el('button', { type: 'button', className: 'primary', textContent: 'Done', title: 'collapse, edits stay' });
+    const done = el('button', { type: 'button', className: 'primary', textContent: 'Done', title: 'collapse, the edits stay' });
     done.addEventListener('click', finishEdit);
-    const cancel = el('button', { type: 'button', textContent: 'Cancel', title: 'restore as it was before opening (Esc)' });
+    const cancel = el('button', { type: 'button', textContent: 'Cancel', title: 'restore as before opening (Esc)' });
     cancel.addEventListener('click', cancelEdit);
     const hints = el('div', { className: 'pf-hints' });
     const showHints = async () => {
       const found = await suggestTopics(item.text);
       const fresh = found.filter(t => !(item.topics || []).includes(t));
-      hints.replaceChildren(...(fresh.length ? [el('span', { className: 'muted small', textContent: 'found in the text:' }),
+      hints.replaceChildren(...(fresh.length ? [el('span', { className: 'muted small', textContent: 'in the text:' }),
         ...fresh.map(t => {
           const chip = el('button', { type: 'button', className: 'chip pf-hint', textContent: '+ ' + t, title: 'add the topic' });
           chip.addEventListener('click', () => {
@@ -198,7 +201,7 @@ function itemRow(list, i, opts) {
       hints);
     setTimeout(() => text.focus(), 0);
   } else {
-    const p = el('div', { className: 'pf-text', innerHTML: item.text ? md(item.text) : '<i class="muted">empty item — click to write it</i>' });
+    const p = el('div', { className: 'pf-text', innerHTML: item.text ? md(item.text) : '<i class="muted">empty item: click to write</i>' });
     body.append(p, meta);
     body.addEventListener('click', () => openEdit(item, rerender));
   }
@@ -208,7 +211,7 @@ function itemRow(list, i, opts) {
   return li;
 }
 
-// topics from the text — the same TOPICS dictionary the generator applies to a vacancy (the server counts: Python regexes)
+// topics from the text use the same TOPICS dictionary that the generator applies to a vacancy (the server counts them: Python regexes)
 const topicCache = new Map();
 async function suggestTopics(text) {
   if (!text.trim()) return [];
@@ -222,7 +225,7 @@ async function suggestTopics(text) {
 
 const newItem = variantKey => ({ text: '', pin: false, topics: [], requires: [], [variantKey]: [], extra: {} });
 
-// --- Summary ------------------------------------------------------------------------------------------------
+// --- Summary ---------------------------------------------------------------------------------------------
 const summaryForm = document.getElementById('summary-form');
 const summaryChanged = () => markDirty('summary');
 summaryForm.elements.intro.replaceWith(field('', state.summary, 'intro', 'area', summaryChanged, { rows: 2 }));
@@ -244,7 +247,7 @@ document.getElementById('add-achievement').addEventListener('click', () => {
   openEdit(item, renderAchievements, state.summary.achievements, true);
 });
 
-// --- experience ---------------------------------------------------------------------------------------------
+// --- experience ------------------------------------------------------------------------------------------------
 const expChanged = () => markDirty('exp');
 let editingJob = null;
 
@@ -252,31 +255,31 @@ function renderJobs() {
   document.getElementById('jobs').replaceChildren(...state.jobs.map((job, i) => {
     const rerender = renderJobs;
     const grip = handle();
-    const title = el('div', { className: 'pf-job-info', title: 'click to edit the title, dates and stack' },
-      el('div', { className: 'pf-job-title' }, el('b', { textContent: job.title || 'Job title' }), ' · ', job.company || 'Company',
+    const title = el('div', { className: 'pf-job-info', title: 'click to edit the position, dates and stack' },
+      el('div', { className: 'pf-job-title' }, el('b', { textContent: job.title || 'Position' }), ' · ', job.company || 'Company',
         el('span', { className: 'pf-caret', textContent: editingJob === job ? ' ▴' : ' ▾' })),
       el('div', { className: 'muted small', textContent: [job.dates, job.tech.length ? job.tech.join(', ') : ''].filter(Boolean).join(' · ') }));
     title.addEventListener('click', () => { editingJob = editingJob === job ? null : job; rerender(); });
     const head = el('div', { className: 'pf-job-head' }, grip, title,
       el('span', { className: 'pf-actions' },
-        iconBtn('✕', 'delete the workplace', () => {
-          if (confirm(`Delete the workplace "${job.company}" with all its bullets?`)) { state.jobs.splice(i, 1); expChanged(); rerender(); }
+        iconBtn('✕', 'delete the job', () => {
+          if (confirm(`Delete the job “${job.company}” with all its items?`)) { state.jobs.splice(i, 1); expChanged(); rerender(); }
         }, state.jobs.length === 1)));
     const details = editingJob === job ? el('div', { className: 'pf-job-edit' },
-      el('div', { className: 'row3' }, field('Job title', job, 'title', 'text', expChanged), field('Company', job, 'company', 'text', expChanged),
+      el('div', { className: 'row3' }, field('Position', job, 'title', 'text', expChanged), field('Company', job, 'company', 'text', expChanged),
         field('Dates', job, 'dates', 'text', expChanged, { placeholder: 'Jan 2022 – Present' })),
       field('Intro (one paragraph per line)', job, 'intro', 'lines', expChanged, { rows: 3 }),
       el('div', { className: 'pf-row-fields' }, field('Stack', job, 'tech', 'csv', expChanged, { grow: true }),
-        field('Stack — always shown', job, 'tech_always', 'csv', expChanged, { grow: true }),
-        field('Max bullets', job, 'bullets_max', 'number', expChanged, { min: 1, max: 30 }))) : null;
+        field('Stack: always show', job, 'tech_always', 'csv', expChanged, { grow: true }),
+        field('Max items', job, 'bullets_max', 'number', expChanged, { min: 1, max: 30 }))) : null;
     const list = job.bullets;
     const bullets = el('ol', { className: 'pf-list' }, ...list.map((_, k) => itemRow(list, k, {
-      variantKey: 'generic', variantLabel: 'only in the base CV:', variantShort: 'base only', what: 'bullet',
+      variantKey: 'generic', variantLabel: 'only in the base:', variantShort: 'base only', what: 'item',
       rerender, changed: expChanged })));
-    const add = el('button', { type: 'button', className: 'pf-add', textContent: '＋ Bullet' });
+    const add = el('button', { type: 'button', className: 'pf-add', textContent: '＋ Item' });
     add.addEventListener('click', () => { const b = newItem('generic'); list.push(b); expChanged(); openEdit(b, rerender, list, true); });
     const card = el('section', { className: 'card pf-job' }, head, details,
-      el('div', { className: 'muted small pf-sub' }, `Bullets · up to ${job.bullets_max} in the CV`), bullets, add);
+      el('div', { className: 'muted small pf-sub' }, `Items · up to ${job.bullets_max} in the CV`), bullets, add);
     sortable(card, grip, state.jobs, i, () => { expChanged(); rerender(); });
     return card;
   }));
@@ -290,7 +293,105 @@ document.getElementById('add-job').addEventListener('click', () => {
   renderJobs();
 });
 
-// --- saving -------------------------------------------------------------------------------------------------
+// --- projects ----------------------------------------------------------------------------------------------
+// Like a job, but a kind and a link instead of a company and dates. "For vacancies about" (requires): a project goes
+// into the CV only if the vacancy is about one of these topics (cvgen._projects).
+let editingProject = null;
+
+function renderProjects() {
+  document.getElementById('projects').replaceChildren(...state.projects.map((proj, i) => {
+    const rerender = renderProjects;
+    const grip = handle();
+    const title = el('div', { className: 'pf-job-info', title: 'click to edit the name, link and stack' },
+      el('div', { className: 'pf-job-title' }, el('b', { textContent: proj.name || 'Name' }), proj.kind ? ' · ' + proj.kind : '',
+        el('span', { className: 'pf-caret', textContent: editingProject === proj ? ' ▴' : ' ▾' })),
+      el('div', { className: 'muted small', textContent: [proj.link, proj.stack.join(', '),
+        proj.requires.length ? 'for vacancies about: ' + proj.requires.join(', ') : '⚠️ no topics chosen: the project will not get into any CV']
+        .filter(Boolean).join(' · ') }));
+    title.addEventListener('click', () => { editingProject = editingProject === proj ? null : proj; rerender(); });
+    const head = el('div', { className: 'pf-job-head' }, grip, title,
+      el('span', { className: 'pf-actions' },
+        iconBtn('✕', 'delete the project', () => {
+          if (confirm(`Delete the project “${proj.name}” with all its items?`)) { state.projects.splice(i, 1); expChanged(); rerender(); }
+        })));
+    const details = editingProject === proj ? el('div', { className: 'pf-job-edit' },
+      el('div', { className: 'row3' }, field('Name', proj, 'name', 'text', expChanged),
+        field('Kind', proj, 'kind', 'text', expChanged, { placeholder: 'open-source' }),
+        field('Link', proj, 'link', 'text', expChanged, { placeholder: 'https://github.com/example/project' })),
+      field('In one phrase', proj, 'intro', 'area', expChanged, { rows: 2 }),
+      el('div', { className: 'pf-row-fields' }, field('Stack', proj, 'stack', 'csv', expChanged, { grow: true }),
+        field('For vacancies about (topics)', proj, 'requires', 'csv', expChanged, { grow: true, placeholder: 'scraping, llm' }),
+        field('Max items', proj, 'bullets_max', 'number', expChanged, { min: 1, max: 30 }))) : null;
+    const list = proj.bullets;
+    const bullets = el('ol', { className: 'pf-list' }, ...list.map((_, k) => itemRow(list, k, {
+      variantKey: 'generic', variantLabel: 'only in the base:', variantShort: 'base only', what: 'item',
+      rerender, changed: expChanged })));
+    const add = el('button', { type: 'button', className: 'pf-add', textContent: '＋ Item' });
+    add.addEventListener('click', () => { const b = newItem('generic'); list.push(b); expChanged(); openEdit(b, rerender, list, true); });
+    const card = el('section', { className: 'card pf-job' }, head, details,
+      el('div', { className: 'muted small pf-sub' }, `Items · up to ${proj.bullets_max} in the CV`), bullets, add);
+    sortable(card, grip, state.projects, i, () => { expChanged(); rerender(); });
+    return card;
+  }));
+}
+document.getElementById('add-project').addEventListener('click', () => {
+  const proj = { name: '', kind: '', link: '', intro: '', stack: [], requires: [], bullets_max: 3,
+    bullets: [newItem('generic')], extra: {} };
+  state.projects.push(proj);
+  editingProject = proj;
+  expChanged();
+  renderProjects();
+});
+
+// --- CV skills ([[skills]]) ----------------------------------------------------------------------------
+const skillsChanged = () => markDirty('skills');
+
+function renderSkills() {
+  document.getElementById('skill-groups').replaceChildren(...state.groups.map((group, i) => {
+    const rerender = renderSkills;
+    const grip = handle();
+    const onlyAi = el('input', { type: 'checkbox', checked: group.only_ai });
+    onlyAi.addEventListener('change', () => { group.only_ai = onlyAi.checked; skillsChanged(); });
+    const head = el('div', { className: 'pf-job-head' }, grip,
+      el('div', { className: 'pf-row-fields grow' },
+        field('Group', group, 'group', 'text', skillsChanged, { grow: true, placeholder: 'Languages and frameworks' }),
+        field('Only if topics', group, 'requires', 'csv', skillsChanged, { placeholder: 'ai_tools, llm' }),
+        el('label', { className: 'inline', title: 'a group only for AI / LLM vacancies' }, onlyAi, 'AI roles only')),
+      el('span', { className: 'pf-actions' },
+        iconBtn('✕', 'delete the group', () => {
+          if (confirm(`Delete the group “${group.group}” with all its skills?`)) { state.groups.splice(i, 1); skillsChanged(); rerender(); }
+        }, state.groups.length === 1)));
+    const items = group.items;
+    const rows = el('ul', { className: 'pf-skills' }, ...items.map((item, k) => {
+      const g = handle();
+      const always = el('input', { type: 'checkbox', checked: item.always });
+      always.addEventListener('change', () => { item.always = always.checked; skillsChanged(); });
+      const li = el('li', { className: 'pf-skill' }, g, field('', item, 'text', 'text', skillsChanged, { placeholder: 'Python' }),
+        el('label', { className: 'inline', title: 'in every CV, not only when the vacancy mentions the skill' }, always, 'always'),
+        iconBtn('✕', 'remove the skill', () => { items.splice(k, 1); skillsChanged(); rerender(); }, items.length === 1));
+      sortable(li, g, items, k, () => { skillsChanged(); rerender(); });
+      return li;
+    }));
+    const add = el('button', { type: 'button', className: 'pf-add', textContent: '＋ Skill' });
+    add.addEventListener('click', () => {
+      items.push({ text: '', always: false, extra: {} });
+      skillsChanged();
+      rerender();
+      const card = document.querySelectorAll('#skill-groups > section')[i];
+      card?.querySelector('.pf-skill:last-child input:not([type=checkbox])')?.focus();
+    });
+    const card = el('section', { className: 'card pf-job' }, head, rows, add);
+    sortable(card, grip, state.groups, i, () => { skillsChanged(); rerender(); });
+    return card;
+  }));
+}
+document.getElementById('add-group').addEventListener('click', () => {
+  state.groups.push({ group: '', only_ai: false, requires: [], items: [{ text: '', always: false, extra: {} }], extra: {} });
+  skillsChanged();
+  renderSkills();
+});
+
+// --- saving ------------------------------------------------------------------------------------------
 async function put(url, body, statusId) {
   const status = document.getElementById(statusId);
   status.textContent = 'Saving…';
@@ -313,11 +414,25 @@ summaryForm.addEventListener('submit', async e => {
 });
 document.getElementById('experience-form').addEventListener('submit', async e => {
   e.preventDefault();
+  // one button per tab: jobs first, then projects (an error in the first means the second is not written)
   const d = await put('/api/cv-base/experience', { jobs: state.jobs }, 'experience-status');
-  if (d) { state.jobs = d.jobs; dirty.exp = false; edit = editing = editingJob = null; renderJobs(); }
+  if (!d) return;
+  state.jobs = d.jobs;
+  const pr = await put('/api/cv-base/projects', { projects: state.projects }, 'experience-status');
+  edit = editing = editingJob = editingProject = null;
+  if (pr) { state.projects = pr.projects; dirty.exp = false; }
+  renderJobs();
+  renderProjects();
+});
+document.getElementById('skills-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  // empty rows (pressed "＋ Skill" and left blank) are not sent
+  const groups = state.groups.map(g => ({ ...g, items: g.items.filter(i => i.text.trim()) }));
+  const d = await put('/api/cv-base/skills', { groups }, 'skills-status');
+  if (d) { state.groups = d.groups; dirty.skills = false; renderSkills(); }
 });
 
-// --- education, languages, publications ---------------------------------------------------------------------
+// --- education, languages, publications ----------------------------------------------------------------------
 const otherForm = document.getElementById('other-form');
 otherForm.addEventListener('input', () => { document.getElementById('other-status').textContent = '● not saved'; });
 otherForm.addEventListener('submit', async e => {
@@ -328,7 +443,7 @@ otherForm.addEventListener('submit', async e => {
     languages: f.languages.value, publications: f.publications.value }, 'other-status');
 });
 
-// --- header -------------------------------------------------------------------------------------------------
+// --- header -----------------------------------------------------------------------------------------------
 const headForm = document.getElementById('profile-form');
 const links = document.getElementById('links');
 document.getElementById('add-link').addEventListener('click', () => {
@@ -337,8 +452,8 @@ document.getElementById('add-link').addEventListener('click', () => {
 links.addEventListener('click', e => { if (e.target.classList.contains('del')) e.target.closest('.link-row').remove(); });
 headForm.addEventListener('submit', async e => {
   e.preventDefault();
-  const f = headForm.elements;  // form.name is the form's attribute, not the field
-  const body = { name: f.name.value, email: f.email.value.trim(), phone: f.phone.value.trim(), location: f.location.value,
+  const f = headForm.elements;  // form.name is a form attribute, not a field
+  const body = { name: f.name.value, role: f.role.value.trim(), email: f.email.value.trim(), phone: f.phone.value.trim(), location: f.location.value,
     links: [...links.querySelectorAll('.link-row')].map(r => ({ label: r.querySelector('[name=label]').value.trim(),
       url: r.querySelector('[name=url]').value.trim() })).filter(l => l.label || l.url) };
   await put('/api/profile', body, 'profile-status');
@@ -346,3 +461,5 @@ headForm.addEventListener('submit', async e => {
 
 renderAchievements();
 renderJobs();
+renderProjects();
+renderSkills();

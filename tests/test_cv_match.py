@@ -108,3 +108,13 @@ def test_industry_field_is_not_a_missing_skill(profile):
     profile.analyze(holder, "Industry: Sports Trading\nLocation: Remote\nRequirements: Python and PostgreSQL. "
                             "Sports data feeds. Sports odds. Sports markets.")
     assert "Sports" not in holder.cv_core_missing and "Trading" not in holder.cv_core_missing
+
+
+def test_role_word_and_language_level_are_not_missing_skills(profile):
+    """"Architect" from the title and "B2+" from "English at B2+" used to land in "missing", and the letter said
+    "I haven't worked with Architect and B2+ in production yet". They are a role and a language level."""
+    holder = job(title="AI Solutions Architect / Lead AI Engineer")
+    profile.analyze(holder, "Requirements:\n- English at B2+ and German C1\n- Experience as an Architect of LLM systems\n"
+                            "- Experience with Temporal workflows\n")
+    assert not {"Architect", "B2+", "C1"} & set(holder.cv_core_missing)
+    assert "Temporal" in holder.cv_core_missing  # a really unfamiliar term is still found

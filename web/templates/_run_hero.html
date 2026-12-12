@@ -1,0 +1,22 @@
+{# run progress on the Pipeline page: which run, the "skip ..." checkboxes and the overall bar; the run buttons are in the page header.
+   Driven by pipeline.js (on Today a compact bar lives in today.html) #}
+<section class="card">
+  <div class="hero-head">
+    <div>
+      <div class="eyebrow" id="script">—</div>
+      <h2 class="run-headline" id="headline">Loading state…</h2>
+      <div class="muted small" id="subline"></div>
+    </div>
+    <div class="skip-opts" title="Turn stages off in advance. Only those that fit the button apply: for “Vacancies only” everything except mail; for “Mail only” nothing">
+      <span class="muted small">skip:</span>
+      <label><input type="checkbox" value="mail"> mail</label>
+      <label><input type="checkbox" value="telegram"> Telegram</label>
+      <label><input type="checkbox" value="freehire"> freehire</label>
+      <label><input type="checkbox" value="aggregators"> aggregators</label>
+    </div>
+  </div>
+  <div class="overall">
+    <div class="overall-bar"><i id="overall-fill"></i></div>
+    <div class="overall-meta"><span id="overall-pct"></span><span id="overall-eta"></span></div>
+  </div>
+</section>

@@ -1,0 +1,26 @@
+/* Mini run window (web/static/mini.js, Document Picture-in-Picture ~320×130). Colours and sizes come from tokens.css;
+   app.css is not included here. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body.mini { display: flex; flex-direction: column; gap: var(--sp-1); height: 100vh; margin: 0; padding: var(--sp-2) var(--sp-3);
+  overflow: hidden; font-family: var(--font-sans); font-size: var(--fs-sm); line-height: 1.35; font-variant-numeric: tabular-nums;
+  color: var(--fg); background: var(--panel); }
+.mini-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.mini-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.running .mini-dot { background: var(--accent); }
+.done .mini-dot { background: var(--ok); }
+.failed .mini-dot, .offline .mini-dot { background: var(--bad); }
+/* the stage name is one line; a failure reason and "no connection" may take two */
+#mini-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: var(--fw-medium); }
+.failed #mini-title, .offline #mini-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal;
+  overflow-wrap: anywhere; color: var(--bad); }
+.mini-bar { height: 6px; overflow: hidden; background: var(--track); border-radius: var(--r-pill); }
+.mini-bar i { display: block; height: 100%; background: var(--accent); }
+.mini-meta { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.mini-meta b { color: var(--fg); }
+.mini-actions { display: flex; gap: var(--sp-2); margin-top: auto; }
+button { height: var(--ctl-h-sm); padding: 0 var(--sp-3); font: inherit; font-size: var(--fs-sm); line-height: 1; color: var(--fg);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible { outline: none; box-shadow: var(--focus); }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: var(--fw-medium); }

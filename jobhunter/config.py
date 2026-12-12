@@ -30,6 +30,8 @@ GMAIL_TOKEN_FILE = ROOT / "state" / "gmail_token.json"
 MAIL_CACHE_FILE = ROOT / "state" / "mail_cache.json"
 JOBS_ARCHIVE_DIR = ROOT / "state" / "jobs"  # vacancies of every report with their text: <date>.json
 MAIL_SYNC_FILE = ROOT / "state" / "mail_sync.json"  # when mail was last updated and how the last attempt ended
+GCAL_TOKEN_FILE = ROOT / "state" / "gcal_token.json"  # calendar: its own scope and token (jobhunter/gcal.py)
+GCAL_CACHE_FILE = ROOT / "state" / "gcal_events.json"  # copy of events for the Calendar page (gcal.sync)
 # applications not from mail (Telegram, LinkedIn): added by hand, merged with the letters
 MANUAL_APPLICATIONS_FILE = ROOT / "applications_manual.toml"
 
@@ -59,6 +61,8 @@ WORKERS = 8 # threads are limited by the per-host rate, not by each other
 
 # After how many days to search again for a slug of companies not found on any ATS
 RECHECK_NOT_FOUND_DAYS = 30
+# + up to 13 days by the name hash (ats.recheck_days): companies checked on one day are not rechecked all at once
+RECHECK_SPREAD_DAYS = 14
 
 ARBEITNOW_PAGES = 5
 
@@ -189,7 +193,8 @@ RELOC_NEEDS_PYTHON_TITLE_RX = re.compile(
 
 # --- Role filter for ALL sections -------------------------------------------
 ROLE_EXCLUDE_RX = re.compile(
-    r"\bhpc\b|network|solutions? architect|"
+    # Solutions Architect is presales; but "AI Solutions Architect / Lead AI Engineer" is development, it is kept
+    r"\bhpc\b|network|^(?!.*\b(?:engineer|developer)\b).*solutions? architect|"
     r"advocate|recruit\w*|\bsales\b|support|manager|director|\bhead of\b|designer|\bqa\b|"
     r"quality assurance|тестировщик|менеджер|руководител",
     I,

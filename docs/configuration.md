@@ -7,7 +7,7 @@
 | File | Purpose |
 |---|---|
 | `main.py` | Collect vacancies and build the report (see [pipeline.md](pipeline.md)) |
-| `applications.py` | Application statuses from Gmail → `reports/applications.html` |
+| `applications.py` | Application statuses from Gmail → `reports/applications.html` and `reports/progress.html` |
 | `cvgen.py` | A CV for a vacancy from the command line: `--text/--company/--title` → MD, `--render` → PDF |
 | `run_daily.bat` | Daily run on Windows: `applications.py`, then `main.py`, output to `last_run.log` |
 | `web/` | Local web UI: `python -m web` |
@@ -27,7 +27,11 @@
 | `applications_manual.toml` | Applications not from mail (Telegram, LinkedIn, calls): events per company |
 | `staffing_blacklist.txt` | Staffing / outsourcing companies — moved to a separate report appendix |
 | `ats_mapping.json` | Cache company → ATS and slug, created automatically; can be edited (see [sources.md](sources.md)) |
-| `gmail_client.json` | Google OAuth client (a secret, in `.gitignore`) |
+| `gmail_client.json` | Google OAuth client (a secret, in `.gitignore`): mail and calendar |
+
+`companies.txt`, `staffing_blacklist.txt`, the ban list and the filters and sources of `settings.toml` can also be
+edited from the browser — the "Search" page (`jobhunter/search_config.py`; see [web-ui.md](web-ui.md)).
+`cv/base.toml` is edited on "Profile", "Cover letter" (the "Template" tab) and "Interview prep" (the "Stories" tab).
 
 ## Personal files and examples
 
@@ -105,6 +109,7 @@ compiled there and in `verify` / `telegram`.
 |---|---|
 | `config.py` | Paths, home country, keywords, location and language regexes |
 | `settings.py` | The `settings.toml` model: loading (`get`, `use`), the `--check` check |
+| `search_config.py` | Writes from the "Search" page: `companies.txt`, `staffing_blacklist.txt`, keys and sections of `settings.toml` (tomlkit) |
 | `geo.py` | Location and relocation rules; `rules()` — patterns and company sets from the settings |
 | `http.py` | HTTP client: 1 request/s per host, robots.txt check |
 | `release_notes.py` | `RELEASE_NOTES.md` from the git history (`python -m jobhunter.release_notes`) |
@@ -114,17 +119,24 @@ compiled there and in `verify` / `telegram`.
 | `bigtech.py` | Career sites of large companies: Microsoft, Workday, Oracle, Amazon |
 | `aggregators.py`, `sites.py` | Arbeitnow, Remote OK, Himalayas; job boards and company sites without an ATS |
 | `freehire.py` | freehire.me |
+| `freehire_companies.py` | A one-off search for new companies in the freehire catalog (not part of a run) |
 | `telegram.py` | Telegram channels via the web preview, a parser per channel format |
 | `filters.py`, `verify.py`, `language.py`, `stack.py` | Selection: role, location, primary language, full-text checks |
 | `reasons.py` | Codes of reject reasons (`Reject`) and marks (`Mark`): the group on the pipeline chart, the order in "Rejected" and the score go by the code, the shown text can be edited |
 | `staffing.py` | Staffing / outsourcing blacklist |
 | `keys.py` | Normalised keys: vacancy URL, IDs in a URL, company name, ATS board from a link |
 | `applied.py` | Vacancies and companies you already applied to (`applications_manual.toml`) |
-| `mail.py`, `applications_report.py` | Gmail (read-only), letter parsing, the applications page |
-| `gamification.py`, `progress_charts.py` | The Progress page (`reports/progress.html`): rank and XP, streak, the next step of the week, wins, badges; charts of events by day and activity |
+| `mail.py`, `applications_report.py`, `manual_apps.py` | Gmail (read-only), letter parsing, manual events, the applications page |
+| `interviews.py` | Meetings and hiring processes from letters and notes — the "Interviews" part of "Search analytics" |
+| `gcal.py` | Google Calendar: preview and creation of an event on a button, upcoming calls, the calendar copy |
+| `gamification.py`, `progress_charts.py` | The Progress page (`reports/progress.html`): rank and XP, streak, wins, badges; charts of events by day and activity; the "Today" summary |
+| `search_insights.py` | "Search analytics": rejection speed, Fit against outcome, the funnel |
+| `industry.py` | A company's industry from the vacancy text and the "Companies" summary (see [industry.md](industry.md)) |
 | `cv_match.py`, `relevance.py`, `tiers.py`, `salary.py`, `levels.py` | Fit % to the CV, score, category, grade, salary ranges, levels.fyi |
 | `cvgen.py` | CV builder: picks bullets for a vacancy, one-page version, Markdown → HTML → PDF via headless Chrome |
 | `cover_letter.py` | Cover letter for a vacancy from `cv/base.toml` (`[summary]`, `[cover]`) |
+| `cv_profile.py`, `cv_base.py` | Editing `cv/base.toml` from the UI: header, Summary, experience, projects, skills, education, letter template, stories (tomlkit, comments kept) |
+| `batch.py` | The "Package" page: vacancies of the report, a CV and a letter for each, "Sent" → the applications journal |
 | `vacancy_lookup.py` | A vacancy by link: from saved reports or from the page (JobPosting) |
 | `coverage.py` | Why a source gave no vacancies to the report — for the "Sources" page |
 | `outreach.py` | LinkedIn people-search links, contacts from the text, message drafts |
@@ -152,7 +164,11 @@ State files and `cv/base.toml` are written atomically (`jobhunter/fsutil.py`: a 
 | `rejected_latest.tsv` | Everything the filters dropped, with the reason and a quote |
 | `mail_cache.json`, `mail_sync.json`, `gmail_token.json` | Mail cache, last sync, Gmail token |
 | `salary_samples.json`, `levels_cache.json` | Salary ranges base, levels.fyi cache |
-| `web_cache.json` | Precomputed "CV vs market" and "Skills" pages of the web UI |
+| `web_cache.json` | Precomputed pages of the web UI ("Today", "CV vs market", "Companies", scoring skills, form hints); can be deleted |
+| `batch/<date>.json` | The application package: what CVs and letters are built and what is marked sent |
+| `gcal_token.json` | The Google Calendar token (scope `calendar.events`), separate from mail; delete it to disconnect |
+| `gcal_events.json` | A copy of Google Calendar events for the "Calendar" page (a month back to three ahead) |
+| `scheduler.json` | The date of the last scheduled run (Docker, `JOBHUNTER_DAILY_AT`) |
 | `cv_text.json` | CV text for matching |
 
 `reports/`, `cv_out/`, `errors.log`, `errors.prev.log`, `last_run.log` are run results; they can be deleted, the

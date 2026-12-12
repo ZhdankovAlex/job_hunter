@@ -1,18 +1,51 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
-{% set labels = {"initiative": "initiative", "early_detection": "noticed before others", "pushback": "proposed another way",
-                 "research": "unfamiliar topic", "incident": "incident", "ownership": "ownership"} %}
-{% block title %}Interview prep · job-hunter{% endblock %}
+{% block title %}Prep · job-hunter{% endblock %}
 {% block content %}
-{% set lead %}Only facts from <code>cv/base.toml</code> — nothing is invented. Stories come from the <code>[[stories]]</code> section
-  of the same file (drafts: check the wording).{% endset %}
-{{ ui.page_head("Interview prep", lead=lead) }}
+{% set lead %}Only facts from <code>cv/{{ stories.file }}</code>; nothing is invented. Stories for behavioural
+  questions are on the “Stories” tab.{% endset %}
+{% call ui.page_head("Interview prep", lead=lead, ctx="only facts from your CV and stories") %}
+  <nav class="pf-tabs">
+    <button type="button" data-tab="build">Build</button>
+    <button type="button" data-tab="stories">Stories <span class="pf-count" id="stories-count">{{ stories.stories|length }}</span></button>
+  </nav>
+  <div class="page-actions pf-save" data-for="stories">
+    <span class="status" id="stories-status"></span><button class="primary" type="submit" form="stories-form">Save</button>
+  </div>
+{% endcall %}
+<div data-pane="build" hidden>
+{% if focus %}
+{# from Today: which stage and which company; with no link, pick among the company's vacancies from the reports #}
+<section class="card prep-focus">
+  <h2>Prep for {{ focus.to }}{% if focus.company %} · {{ focus.company }}{% endif %}</h2>
+  <p class="muted small">{{ focus.tip }}</p>
+  <ul class="small">{% for c in focus.checks %}<li>{{ c }}</li>{% endfor %}</ul>
+  {% if focus.vacancies %}
+  <h2 class="sub-h">Which vacancy? The application has no link, here are {{ focus.company }}'s vacancies from the reports</h2>
+  <div class="list">
+    {% for j in focus.vacancies %}
+    <div class="li">{% if j.fit is not none %}<span class="fit">{{ j.fit }}</span>{% endif %}
+      <a class="title" href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title or j.url }}</a>
+      <span class="muted small">report {{ j.day|ddmm }}</span>
+      <span class="push small">
+        <a class="btn sm" href="/prep?{{ {'url': j.url, 'company': focus.company, 'stage': focus.stage}|urlencode }}">Build from it</a>
+        <a class="btn sm ghost" href="/applications?{{ {'company': focus.company, 'title': j.title, 'url': j.url, 'kind': 'other'}|urlencode }}"
+          title="Opens the event form with this link; after saving, “Open prep” on Today leads straight here">Save to application</a>
+      </span></div>
+    {% endfor %}
+  </div>
+  {% elif focus.company and not url %}
+  <p class="muted small">No {{ focus.company }} vacancies in the reports. Paste a link below or the vacancy text.</p>
+  {% endif %}
+</section>
+{% endif %}
 <form method="get" class="form-inline">
-  <input name="url" type="url" placeholder="Link to the vacancy — from a report or any" value="{{ url }}">
-  <button class="primary" type="submit">🎤 Build</button>
+  {% if focus %}<input type="hidden" name="company" value="{{ focus.company }}"><input type="hidden" name="stage" value="{{ focus.stage }}">{% endif %}
+  <input name="url" type="url" placeholder="Vacancy link, from a report or any" value="{{ url }}">
+  <button class="primary" type="submit">Build</button>
 </form>
 <details class="card paste-job"{% if form %} open{% endif %}>
-  <summary>No link (a PDF from a recruiter, correspondence) — paste the vacancy text</summary>
+  <summary>No link (a PDF from a recruiter, a thread): paste the vacancy text</summary>
   <form method="post" class="form paste-form">
     <div class="row2">
       <label>Company <input name="company" value="{{ form.company if form else '' }}"></label>
@@ -20,23 +53,23 @@
     </div>
     <label>Location / format <input name="location" placeholder="optional" value="{{ form.location if form else '' }}"></label>
     <label>Vacancy text <textarea name="text" rows="8">{{ form.text if form else '' }}</textarea></label>
-    {% call ui.form_actions() %}<button class="primary" type="submit">🎤 Build from the text</button>{% endcall %}
+    {% call ui.form_actions() %}<button class="primary" type="submit">Build from text</button>{% endcall %}
   </form>
 </details>
 {% if error %}<p class="bad">⚠️ {{ error }}</p>{% endif %}
 
 {% if r %}
 <h2 class="sub-h">{{ r.company }} — {{ r.title }} <span class="muted small">Fit {{ r.fit }}%{% if r.url %} · <a href="{{ r.url }}" target="_blank">vacancy ↗</a>{% endif %}</span></h2>
-<section class="grid two">
+<section class="cols-2">
   <div class="card">
-    <h2>About yourself (draft, EN)</h2>
+    <h2>Intro pitch (draft)</h2>
     <p class="pitch">{{ r.pitch }}</p>
-    <p class="muted small">Structure: current role → the company in one sentence → tasks in the vacancy's words → stack → past experience, shorter →
-      the question "what should I tell you more about". Say it aloud 2–3 times and adjust it to yourself.</p>
+    <p class="muted small">Structure: current role → the company in one phrase → tasks in the vacancy's words → stack → earlier experience, shorter →
+      a question: “what should I tell you more about”. Say it aloud 2–3 times and adjust it to yourself.</p>
     <h2 class="sub-h">Requirements you meet</h2>
     <ul class="checks">{% for h in r.have %}<li class="ok">✔ <b>{{ h.tech }}</b> <span class="small muted">— {{ h.proof[:220] }}</span></li>{% endfor %}</ul>
     {% if r.missing or r.mismatch or r.partial %}
-    <h2 class="sub-h">What you lack — say so honestly and show what is close</h2>
+    <h2 class="sub-h">What's missing: say so honestly and show something close</h2>
     <ul class="checks">
       {% for m in r.missing %}<li class="warn">⚠ {{ m }}</li>{% endfor %}
       {% for m in r.partial %}<li class="warn">◐ {{ m }}</li>{% endfor %}
@@ -45,11 +78,11 @@
     {% endif %}
   </div>
 
-  <div class="col">
+  <div class="stack">
     <div class="card">
       <h2>Behavioural questions → stories</h2>
       <ul class="picks qa">{% for b in r.behavioral %}<li><div>{{ b.question }}</div>
-        <div class="small">{% for s in b.stories %}<span class="chip">{{ s }}</span> {% else %}<span class="muted">no fitting story — think of one in advance</span>{% endfor %}</div></li>{% endfor %}</ul>
+        <div class="small">{% for s in b.stories %}<span class="chip">{{ s }}</span> {% else %}<span class="muted">no matching story: think of one in advance</span>{% endfor %}</div></li>{% endfor %}</ul>
     </div>
     <div class="card">
       <h2>Stories closest to the vacancy</h2>
@@ -63,11 +96,25 @@
     <div class="card">
       <h2>For the HR call</h2>
       <ul class="small">{% for h in r.hr %}<li>{{ h }}</li>{% endfor %}</ul>
-      {% if r.market %}<p class="small">📊 <a href="{{ r.market_url }}" target="_blank">{{ r.market }}</a> — all grades; senior is closer to the 75th percentile.</p>{% endif %}
-      <h2 class="sub-h">Questions to ask them</h2>
+      {% if r.market %}<p class="small">📊 <a href="{{ r.market_url }}" target="_blank">{{ r.market }}</a> — all levels; senior is closer to the 75th percentile.</p>{% endif %}
+      <h2 class="sub-h">Questions for them</h2>
       <ul class="small">{% for q in r.ask %}<li>{{ q }}</li>{% endfor %}</ul>
     </div>
   </div>
 </section>
 {% endif %}
+</div>
+
+<section class="narrow" data-pane="stories" hidden>
+<form class="form" id="stories-form">
+  <p class="muted small">Stories follow the STAR scheme: what happened (Situation), what you did (Action), what came out (Result). On the
+    “Build” tab, each behavioural question gets the stories tagged with it, closest to the vacancy by topic.
+    A story is built on your experience: pick a job or project and an item, and Action and Result are filled in from it;
+    write the Situation yourself.</p>
+  <div class="pf-jobs" id="story-list"></div>
+  <div><button type="button" id="add-story">＋ Story</button></div>
+</form>
+</section>
+<script id="prep-data" type="application/json">{{ {"stories": stories, "questions": questions, "labels": labels, "sources": sources}|tojson }}</script>
 {% endblock %}
+{% block scripts %}<script src="/static/prep.js?v={{ v }}"></script>{% endblock %}

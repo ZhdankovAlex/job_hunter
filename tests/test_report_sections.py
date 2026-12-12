@@ -94,6 +94,6 @@ def test_html_has_every_section(data):
     assert "<h2>Rejected before — 2</h2>" in page  # job + tg; the dropped one is not in the main table
     assert "<h2>Rejected by filters — 1 (shown 1)</h2>" in page
     assert "<h2>Staffing / outsourcing — 2</h2>" in page
-    assert 'data-mode="prio"' in page  # Stark has priority 3
+    assert '<option value="prio">' in page  # Stark has priority 3
     assert "TG local" not in page and "Python Entwickler" not in page  # local language — not in the HTML tables
-    assert page.count('<tr data-new=') == 8  # main 7 + 1 Telegram
+    assert page.count('<tr data-i=') == 8  # main 7 + 1 Telegram

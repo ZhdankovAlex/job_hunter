@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block title %}Calendar · job-hunter{% endblock %}
+{% block content %}
+{% set lead %}A read-only copy of your primary Google Calendar. Refreshed on open and by the button; a call with a
+  company from Applications links to its row. Create an event with the “📅” button on Applications.{% endset %}
+{% set range %}<span id="cal-title"></span>{% endset %}
+{% call ui.page_head("Calendar", lead=lead, ctx=range) %}
+  <div class="page-actions">
+    <span class="status small muted" id="cal-note" role="status"></span>
+    <div class="toggles" id="cal-views" role="group" aria-label="View">
+      <button type="button" data-view="week">Week</button>
+      <button type="button" data-view="month">Month</button>
+      <button type="button" data-view="list">List</button>
+    </div>
+    <div class="cal-nav">
+      <button type="button" id="cal-prev" aria-label="Back">←</button>
+      <button type="button" id="cal-today">Today</button>
+      <button type="button" id="cal-next" aria-label="Forward">→</button>
+    </div>
+    <button type="button" id="cal-connect" class="primary" hidden title="Opens the Google sign-in window: access to calendar events">Connect calendar</button>
+    <button type="button" id="cal-refresh">↻ Refresh</button>
+  </div>
+{% endcall %}
+
+<div class="cols-rail fill" id="cal-page">
+  <section class="card cal"><div id="cal-body" class="cal-body"><p class="muted">loading…</p></div></section>
+  <aside class="stack">
+    <section class="card">
+      {{ ui.card_head("Upcoming") }}
+      <div class="list" id="cal-soon"></div>
+    </section>
+    <section class="card">
+      {{ ui.card_head("Prep") }}
+      <div id="cal-prep"></div>
+    </section>
+  </aside>
+</div>
+
+{# calendar not connected or token revoked, and no copy: shown instead of an empty grid; calendar.js fills in the error text #}
+<section class="card" id="cal-off" hidden>
+  {{ ui.empty("Calendar not connected", "Press “Connect calendar” at the top: the Google sign-in window opens.") }}
+</section>
+
+<dialog class="cal-card" id="cal-card" aria-labelledby="cal-card-title">
+  <h2 id="cal-card-title"></h2>
+  <div id="cal-card-body"></div>
+  <form method="dialog" class="form-actions"><button>Close</button></form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="/static/calendar.js?v={{ v }}"></script>{% endblock %}

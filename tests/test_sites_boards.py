@@ -3,7 +3,7 @@ import html
 import json
 import logging
 
-from conftest import FakeHttp, RouteHttp
+from conftest import FakeHttp, RouteHttp, fixture_text
 
 from jobhunter import sites
 
@@ -308,3 +308,142 @@ def test_bolt_pages_dedupe_and_details():
     assert (job.title, job.location, job.remote, job.employment) == (
         "Senior Backend Engineer", "Tallinn (Remote)", True, "Full-time")
     assert f"{base}{ids[1]}/" not in http.calls and base + "?page=3" not in http.calls
+
+
+def test_weworkremotely_reads_both_feeds_skips_titles_and_duplicates(monkeypatch):
+    monkeypatch.setattr(sites, "WWR_FEEDS", ("backend", "fullstack"))
+    rss = fixture_text("weworkremotely_backend.rss")
+    base = "https://weworkremotely.com/categories/"
+    http = FakeHttp({f"{base}backend.rss": rss, f"{base}fullstack.rss": rss})  # one vacancy in two categories
+    jobs = list(sites.weworkremotely(http))
+    assert [(j.company, j.title, j.location, j.employment) for j in jobs] == [
+        ("Acme Labs", "Senior Python Engineer", "Remote, Worldwide", "full-time"),
+        ("Globex", "Backend Engineer", "Remote - USA Only", "contract"),
+    ]
+    assert jobs[0].url == "https://weworkremotely.com/remote-jobs/acme-labs-senior-python-engineer"
+    assert "FastAPI" in jobs[0].description and jobs[0].remote is True and jobs[0].posted is not None
+    assert http.calls == [f"{base}backend.rss", f"{base}fullstack.rss"]
+
+
+def test_pyjobs_opens_only_remote_candidates(monkeypatch):
+    rss_url = "https://www.pyjobs.com/rss"
+    acme = "https://www.pyjobs.com/job/senior-python-engineer-AAAA1111"
+    sre = "https://www.pyjobs.com/job/site-reliability-engineer-DDDD4444"
+    http = FakeHttp({rss_url: fixture_text("pyjobs.rss"), acme: fixture_text("pyjobs_job.html"),
+                     sre: "<html><body>no markup</body></html>"})
+    jobs = list(sites.pyjobs(http))
+    assert [(j.company, j.title, j.location, j.employment, j.salary) for j in jobs] == [
+        ("Acme Labs", "Senior Python Engineer", "Remote - Portugal, Poland", "full-time", "EUR 60,000–80,000 / year"),
+        ("Umbrella", "Site Reliability & Platform Engineer", "Remote, Worldwide", "", ""),  # no JSON-LD: from the RSS
+    ]
+    assert "FastAPI" in jobs[0].description and "Fully remote" in jobs[1].description
+    assert all(j.remote and j.posted for j in jobs)
+    # the office vacancy and the intern with an unfit title are not opened
+    assert http.calls == [rss_url, acme, sre]
+    monkeypatch.setattr(sites, "PYJOBS_MAX_DETAILS", 1)
+    assert [j.title for j in sites.pyjobs(FakeHttp(http.pages))] == ["Senior Python Engineer"]
+
+
+def test_pyjobs_summary():
+    import time
+
+    assert sites._pyjobs_summary("Data Engineer at Brut. France. Office · Paris · Internship.") == ("Brut. France", "Office")
+    assert sites._pyjobs_summary("Lead at Acme. Geo remote · Full-time · USD 1,000–2,000 per year.") == ("Acme", "Geo remote")
+    start = time.perf_counter()
+    for text in (" at " * 25_000, "x" * 100_000, ". " * 50_000):
+        sites._pyjobs_summary(text)
+    assert time.perf_counter() - start < 0.5
+
+
+def _boards_on(monkeypatch, **cfg):
+    monkeypatch.setattr(sites, "_boards", lambda: cfg)
+
+
+def test_web3career_pairs_rows_with_jsonld_and_stops_on_empty_page(monkeypatch):
+    _boards_on(monkeypatch, web3career_url="https://web3.career/python-jobs", web3career_pages=3)
+    http = FakeHttp({
+        "https://web3.career/python-jobs": fixture_text("web3career_list.html"),
+        "https://web3.career/python-jobs?page=2": "<html><table></table></html>",
+    })
+    jobs = list(sites.web3career(http))
+    assert [j.company for j in jobs] == ["Acme Labs", "Globex"]
+    remote, tokyo = jobs
+    assert remote.title == "Software Engineer, Rust & Python (Asset Pricing & Hedging)"
+    assert remote.url == "https://web3.career/software-engineer-rust-python-asset-pricing-hedging-acme-labs/150010"
+    assert (remote.location, remote.remote) == ("Remote", True)
+    assert remote.salary == "USD 85,000–179,000 / year" and remote.employment == "Full-time"
+    assert "Python" in remote.description and "<b>" not in remote.description
+    assert remote.posted is not None and remote.posted.date().isoformat() == "2026-11-24"
+    assert (tokyo.location, tokyo.remote) == ("Tokyo, Japan", None)
+    assert http.calls == ["https://web3.career/python-jobs", "https://web3.career/python-jobs?page=2"]
+
+
+def test_web3career_refuses_page_where_rows_and_jsonld_do_not_pair(monkeypatch, caplog):
+    _boards_on(monkeypatch, web3career_url="https://web3.career/python-jobs", web3career_pages=1)
+    page = fixture_text("web3career_list.html")
+    broken = page.replace('<script type="application/ld+json">', "<script>", 1)  # one markup is gone
+    jobs = sites.fetch("web3.career", FakeHttp({"https://web3.career/python-jobs": broken}))
+    assert jobs == [] and "2 rows, 1 JobPosting" in caplog.text
+
+
+_EURJ_SITEMAP = "https://euremotejobs.com/job_listing-sitemap.xml"
+_EURJ_PY = "https://euremotejobs.com/job/senior-python-developer-payments-remote/"
+_EURJ_BACKEND = "https://euremotejobs.com/job/software-engineer-backend-4/"
+
+
+def _countries(*names: str) -> list[dict]:
+    return [{"@type": "Country", "name": n} for n in names]
+
+
+def _posting_page(title: str, **extra) -> str:
+    return "<html><head>" + _ld({"@type": "Organization", "name": "Job Board"}) + _ld({
+        "@context": "https://schema.org", "@type": "JobPosting", "title": title,
+        "hiringOrganization": {"@type": "Organization", "name": "Acme Labs"},
+        "datePosted": "2026-12-01T10:00:00+00:00", "employmentType": "FULL_TIME",
+        "description": "<p>Python, Kafka</p>", **extra}) + "</head></html>"
+
+
+def test_euremotejobs_python_first_detail_budget_and_long_country_list(monkeypatch):
+    _boards_on(monkeypatch, euremotejobs_sitemap=_EURJ_SITEMAP, euremotejobs_max_details=2)
+    europe = _countries("Albania", "Andorra", "Austria", "Bosnia", "Belgium", "Bulgaria", "Croatia", "Cyprus",
+                        "Czech Republic", "Portugal", "Slovakia")
+    http = FakeHttp({
+        _EURJ_SITEMAP: fixture_text("euremotejobs_sitemap.xml"),
+        _EURJ_PY: _posting_page("Senior Python Developer (Payments)", jobLocationType="TELECOMMUTE",
+                                applicantLocationRequirements=europe),
+        _EURJ_BACKEND: _posting_page("Software Engineer, Backend", jobLocationType="TELECOMMUTE",
+                                     applicantLocationRequirements=_countries("Italy")),
+    })
+    jobs = list(sites.euremotejobs(http))
+    assert [(j.title, j.company, j.source) for j in jobs] == [
+        ("Senior Python Developer (Payments)", "Acme Labs", "euremotejobs"),
+        ("Software Engineer, Backend", "Acme Labs", "euremotejobs")]
+    # a long country list is shortened to five names; one country stays as is
+    assert jobs[0].location == "Remote - Albania, Andorra, Austria, Bosnia, Belgium and 6 other countries"
+    assert jobs[0].remote is True and jobs[1].location == "Remote - Italy"
+    # the account executive is dropped by its address; platform engineer comes first but python/backend go first, limit 2
+    assert http.calls == [_EURJ_SITEMAP, _EURJ_PY, _EURJ_BACKEND]
+
+
+def test_euremotejobs_skips_page_without_posting_and_off_without_settings(monkeypatch):
+    _boards_on(monkeypatch, euremotejobs_sitemap=_EURJ_SITEMAP, euremotejobs_max_details=5)
+    http = FakeHttp({_EURJ_SITEMAP: fixture_text("euremotejobs_sitemap.xml"), _EURJ_PY: "<html></html>",
+                     _EURJ_BACKEND: "<html></html>",
+                     "https://euremotejobs.com/job/platform-engineer-2/": _posting_page("Platform Engineer")})
+    assert [j.title for j in sites.euremotejobs(http)] == ["Platform Engineer"]
+    _boards_on(monkeypatch)
+    http = FakeHttp({})
+    assert list(sites.euremotejobs(http)) == [] and http.calls == []
+    assert list(sites.web3career(http)) == [] and http.calls == []
+
+
+def test_posting_job_reads_office_list_and_collapses_city_country():
+    page = {
+        "title": "Backend Engineer", "hiringOrganization": {"name": "Acme Labs"},
+        "jobLocation": [{"address": {"addressLocality": "Berlin", "addressCountry": "Germany"}},
+                        {"address": {"addressLocality": "Berlin", "addressCountry": "Germany"}},
+                        {"address": {"addressLocality": "Munich", "addressCountry": {"name": "Germany"}}}],
+    }
+    job = sites._posting_job(page, "https://example.com/j/1", "test")
+    assert job is not None and job.location == "Berlin/Munich, Germany" and job.remote is None
+    assert sites._posting_job({"title": "Office Manager"}, "https://example.com/j/2", "test") is None

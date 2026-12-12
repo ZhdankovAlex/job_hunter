@@ -32,6 +32,30 @@ CASES = [
     ("Offer letter", "We are pleased to extend an offer to you.", mail.OFFER, "offer"),
     ("Ваш отклик", "К сожалению, мы не готовы пригласить вас на следующий этап.", mail.REJECTED, "rejection-ru"),
     ("Собеседование", "Приглашаем на собеседование, укажите удобное время.", mail.INTERVIEW, "invite-ru"),
+    # a letter with hard line breaks: the rejection phrase is torn in the middle, and the subject looks like a confirmation
+    ("Re: Your application to Acme",
+     "Dear Alex,\n\nThank you for your interest in Acme and for taking the time to\napply for the Backend Engineer "
+     "role.\n\nWe genuinely appreciate every application we receive, and each one is\nreviewed by our hiring team. "
+     "After careful consideration, we've decided not\nto move forward with your application for this role at this "
+     "time.",
+     mail.REJECTED, "rejection-with-hard-line-wraps"),
+    # a line break inside a conditional phrase: "If ... we will\nschedule an interview" is still a condition
+    ("Thank you for applying to Acme",
+     "We've received your application. If your profile matches, we will\nschedule an interview.",
+     mail.APPLIED, "conditional-invite-with-line-wrap"),
+    # a Calendly reschedule: "unfortunately" is in the reason for moving, not a rejection
+    ("Updated invitation: Alex and Bob Smith @ Mon Aug 10, 2026 11am - 11:30am (GMT+3)",
+     "Join with Google Meet https://calendly.com/events/abc/google_meet\n\nReschedule Reason: I have unfortunately "
+     "lost my voice due to illness and\nwould like to reschedule my interview from Thursday.",
+     mail.INTERVIEW, "reschedule-reason-is-not-rejection"),
+    ("Alex and Bob Smith",
+     "https://calendly.com/events/abc/google_meet\n\nReschedule Reason: Unfortunately I need to move our call.",
+     mail.INTERVIEW, "reschedule-reason-without-invite-subject"),
+    # an application confirmation: "inform you about the next steps" in the text is a promise, not a stage
+    ("Your application at Acme",
+     "Dear Alex, we would like to take the time to carefully review your application documents. "
+     "We will contact you shortly and inform you about the next steps in the process.",
+     mail.APPLIED, "application-at-subject-with-next-steps"),
 ]
 
 
@@ -85,3 +109,47 @@ def test_event_date_before_1970_does_not_break_page(tmp_path, monkeypatch, use_s
     assert company == "Acme"
     assert event.when.year == 1
     assert event.when.tzinfo is not None
+
+
+@pytest.mark.parametrize("filler", ["\n" * 50_000, " " * 100_000, "\n" + " " * 100_000], ids=["newlines", "spaces", "nl-spaces"])
+def test_classify_long_whitespace_is_fast(filler):
+    """"^\\s*" with re.M at the start of a quote swallowed all the line breaks from every line: 50k "\\n" took 52 s."""
+    start = time.perf_counter()
+    assert mail.classify("Update", filler + "Unfortunately, we will not be moving forward.") == mail.REJECTED
+    assert time.perf_counter() - start < 5
+
+
+def test_company_from_interview_confirmed_subject():
+    """"Your interview with Acme is confirmed — Fri, Dec 4": the company without "is confirmed"."""
+    sender = "Hiring Team <no-reply@ashbyhq.com>"
+    assert mail.company_of(sender, "Your interview with Acme is confirmed — Fri, Dec 4, 2026", "") == "Acme"
+    assert mail.company_of(sender, "Your interview with Acme Labs has been scheduled", "") == "Acme Labs"
+
+
+def test_company_not_taken_from_work_format_after_dash():
+    """"Python Developer at Acme Robotics — Remote": a work format follows the dash, the company is after "at"."""
+    sender = "Recruiter <recruiter@staff.example.com>"
+    assert mail.company_of(sender, "Python Developer at Acme Robotics — Remote", "") == "Acme Robotics"
+    # "- Remote at Acme": a company follows "at", the tail is not cut
+    assert mail.company_of(sender, "Your application to Backend Engineer - Remote at Acme", "") == "Acme"
+
+
+@pytest.mark.parametrize("subject", ["x - remote" + " " * 100_000 + "at", " - remote" * 10_000 + "x at y"])
+def test_drop_format_tail_is_fast(subject):
+    """A regex with nested repeats over the subject tail was quadratic: 34 s on 100 KB."""
+    start = time.perf_counter()
+    mail._drop_format_tail(subject)
+    assert time.perf_counter() - start < 1
+
+
+def test_company_not_taken_from_sentence_after_dash():
+    """"Acme Team. Great to meet you — your application's with us.": the tail after the dash is not a company."""
+    sender = "Acme Hire Team <no-reply.hire@acme.io>"
+    subject = "Acme Team. Great to meet you — your application's with us."
+    assert mail.company_of(sender, subject, "") == "Acme"
+
+
+def test_recruitee_inbox_domain_is_ats():
+    """Recruitee writes from recruitee-inbox.com: the company is in the sender name, not "Inbox" from the domain."""
+    sender = '"Acme/Python Developer (ML)" <job.abc12.acme@recruitee-inbox.com>'
+    assert mail.company_of(sender, "Python Developer (ML) - Confirmation of your application", "") == "Acme"

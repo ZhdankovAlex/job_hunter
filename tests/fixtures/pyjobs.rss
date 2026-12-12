@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+    <channel>
+        <title>PyJobs</title>
+        <link>https://www.pyjobs.com</link>
+        <description><![CDATA[Jobs for Python developers]]></description>
+                    <item>
+                <title><![CDATA[Senior Python Engineer]]></title>
+                <link>https://www.pyjobs.com/job/senior-python-engineer-AAAA1111</link>
+                <description><![CDATA[Senior Python Engineer at Acme Labs. Geo remote · Full-time · EUR 60,000–80,000 per year.]]></description>
+                <pubDate>Thu, 03 Dec 2026 17:01:02 +0000</pubDate>
+                            </item>
+                    <item>
+                <title><![CDATA[Backend Engineer]]></title>
+                <link>https://www.pyjobs.com/job/backend-engineer-BBBB2222</link>
+                <description><![CDATA[Backend Engineer at Globex. Inc.. Office · Berlin · Full-time.]]></description>
+                <pubDate>Thu, 03 Dec 2026 16:00:00 +0000</pubDate>
+                            </item>
+                    <item>
+                <title><![CDATA[Product Management Intern]]></title>
+                <link>https://www.pyjobs.com/job/product-management-intern-CCCC3333</link>
+                <description><![CDATA[Product Management Intern at Initech. Fully remote · Internship.]]></description>
+                <pubDate>Thu, 03 Dec 2026 15:00:00 +0000</pubDate>
+                            </item>
+                    <item>
+                <title><![CDATA[Site Reliability &amp; Platform Engineer]]></title>
+                <link>https://www.pyjobs.com/job/site-reliability-engineer-DDDD4444</link>
+                <description><![CDATA[Site Reliability &amp; Platform Engineer at Umbrella. Fully remote · Full-time.]]></description>
+                <pubDate>Thu, 03 Dec 2026 14:00:00 +0000</pubDate>
+                            </item>
+            </channel>
+</rss>

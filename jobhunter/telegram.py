@@ -2,6 +2,7 @@
 import html
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -430,6 +431,75 @@ def parse_jtbl(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJ
     )]
 
 
+_JOBS404_REMOTE_RX = re.compile(r"\b(?:fully\s+)?remote\b|удал[её]нн?о", re.I)
+_JOBS404_ANYWHERE_RX = re.compile(r"из любой (?:точки мира|страны)|ограничений по странам[^.,]*нет", re.I)
+_JOBS404_PAY_RX = re.compile(r"[$€£₽]|\b(?:pln|usd|eur|rsd|gbp)\b|\d\s*[kк]\b", re.I)  # a salary range, not a duration like «6+ месяцев»
+
+
+def _jobs404_place(line: str) -> str:
+    """«Удалённо, Португалия» -> «Remote, Португалия»; «Fully Remote, из любой страны» -> «Remote, worldwide»."""
+    place = re.sub(r"из любой страны (ЕС|Европы)", r"\1", line, flags=re.I)  # one region, not worldwide
+    place = _JOBS404_ANYWHERE_RX.sub("worldwide", place)
+    remote = bool(_JOBS404_REMOTE_RX.search(place))
+    parts = [p.strip(" .") for p in _JOBS404_REMOTE_RX.sub("", place).split(",") if p.strip(" .")]
+    return ", ".join((["Remote"] if remote else []) + parts)
+
+
+def _jobs404_digest(text: str) -> list[tuple[str, str, str, str]]:
+    """Digest lines «• Title в Company ⟦link⟧ (country)» -> (title, company, link, country).
+
+    Parsed with string operations, no regex: «• x в x в …» without a link made it backtrack for minutes.
+    """
+    items = []
+    for line in text.split("\n"):
+        line = line.strip()
+        head, sep, rest = line.partition("⟦")
+        url, closed, tail = rest.partition("⟧")
+        if not line.startswith("•") or not sep or not closed or not url.startswith("http"):
+            continue
+        title, sep, company = head.lstrip("• ").rpartition(" в ")
+        place = tail.strip()
+        place = place[1:-1].strip() if place.startswith("(") and place.endswith(")") else ""
+        if sep and title.strip():
+            items.append((title.strip(), company.strip().rstrip(" ⟶→>»-–—"), url, place))
+    return items
+
+
+def parse_jobs404(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJob]:
+    """@jobs404: «Title в Company», a line «Format, countries. Salary or terms», «Требования:», «Стек:»,
+    «Откликнуться тут ⟦link⟧».
+
+    Digests («Подборка свежих REMOTE-вакансий…») — one vacancy per line «• Title в Company ⟦link⟧ (country)».
+    Posts without an «Откликнуться» (apply) link — ads of the channel and of services — are skipped.
+    """
+    text = _to_text(raw)
+    plain = _plain(text)
+    lines = [line.strip() for line in plain.split("\n") if line.strip()]
+    post_url = f"https://t.me/{channel}/{post_id}"
+    if not lines:
+        return []
+    if re.match(r"подборк|дайджест", lines[0], re.I):
+        return [TgJob(
+            channel=channel, posted=when, title=title, company=company,
+            location=", ".join(["Remote", *([place] if place else [])]), salary="", url=url, contact="",
+            post_url=post_url, text=f"{title} в {company}", full_text=False,
+        ) for title, company, url, place in _jobs404_digest(text)]
+    title, sep, company = lines[0].rpartition(" в ")
+    apply = _external_links(text.split("Откликнуться", 1)[1]) if "Откликнуться" in text else []
+    if not sep or len(lines) < 2 or not apply:
+        return []
+    where, _, terms = lines[1].partition(". ")
+    labels = ["hybrid"] if re.search(r"гибрид|hybrid", terms, re.I) else (
+        ["onsite"] if re.search(r"офис|on-?site", terms, re.I) else [])
+    fork = next((line.split(":", 1)[1].strip() for line in lines if line.lower().startswith("вилка:")), "")
+    pay = terms.strip(" .") if _JOBS404_PAY_RX.search(terms) else fork
+    return [TgJob(
+        channel=channel, posted=when, title=title.strip(), company=company.strip(),
+        location=", ".join(filter(None, [_jobs404_place(where), *labels])), salary=pay, url=apply[0], contact="",
+        post_url=post_url, text=plain,
+    )]
+
+
 def parse_career_sports(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJob]:
     """@career_sports (the Sports.ru channel): '**<Title>** ⟦link⟧', then '📍 format' and '🔵 level'."""
     jobs = parse_youritjob(channel, post_id, when, raw)
@@ -598,6 +668,264 @@ def parse_opento(channel: str, post_id: int, when: datetime, raw: str) -> list[T
 
 
 
+_CY_PLACE_RX = re.compile(
+    r"cyprus|кипр|limassol|лимасс?ол|paphos|пафос|nicosia|никоси|larnaca|ларнак", re.I
+)
+_CY_PREFIX_RX = re.compile(r"^(?:ищем|ищу|job opening|we'?re looking for(?: an?)?|we are looking for(?: an?)?|we are hiring|we'?re hiring|hiring|вакансия|vacancy)\b\s*:?\s*", re.I)
+# a requirement or description line, not a title: «Proficiency in Python», «3+ years …»
+_CY_PROSE_RX = re.compile(r"^[a-zа-яё\d•▪·-]|(?i:experience|опыт|years|proficien|знани|умени|looking for|ищем)")
+_CY_COMPANY_RX = re.compile(r"\b(?:LTD|LIMITED|LLC|INC|GmbH)\b", re.I)
+_CY_PLACE_NOISE_RX = re.compile(r"\b(?:office|in|or|on-?site|remote|hybrid|full-?time|only)\b", re.I)
+
+
+def parse_cyithr(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJob]:
+    """@cyithr (vacancies in Cyprus): free format.
+
+    A line of hashtags, then the title as the first line («Title в Company», «Title — Cyprus | Remote»,
+    «Ищем … на Кипр (гибрид)») or as fields «Должность/Позиция:», «Компания:», «Локация:»; the place may also
+    be a «📍 …» line. In a post with several vacancies the first one is taken.
+    """
+    text = _to_text(raw)
+    plain = _plain(text)
+    tags = [t.lower() for t in _HASHTAG_RX.findall(plain)]
+    lines = [l.strip() for l in plain.split("\n") if l.strip() and not re.fullmatch(r"(?:#\w+[\s,]*)+", l.strip())]
+    if not lines:
+        return []
+    company = _field(plain, "компания", "company").strip(" ;.")
+    title = _field(plain, "должность", "позиция", "position", "role", "вакансия").strip(" ;.")
+    tail = ""
+    if not title:
+        # 𝗙𝘂𝗹𝗹-𝗦𝘁𝗮𝗰𝗸 etc. -> plain letters; drop emoji and «Ищем» at the start
+        title = _CY_PREFIX_RX.sub("", re.sub(r"^[\W_]+", "", unicodedata.normalize("NFKC", lines[0]).replace("#", "")))
+        if len(title) > 90:  # the first line is an intro; look for the title in the short lines below
+            title = next(
+                (l for l in (re.sub(r"^[^\w•▪·-]+", "", unicodedata.normalize("NFKC", x)) for x in lines[1:8])
+                 if len(l) <= 60 and c.TG_ROLE_RX.search(l) and not _CY_PROSE_RX.search(l)),
+                title,
+            )
+        parts = re.split(r"\s+[—–|]\s+", title, maxsplit=1)
+        head, tail = parts[0], parts[1] if len(parts) > 1 else ""
+        m = re.match(r"(.+?)\s+на\s+(.+)$", head)  # «Product Engineer на Кипр (гибрид)»
+        if m:
+            head, tail = m.group(1), f"{m.group(2)} {tail}".strip()
+        m = re.match(r"(.+?)\s+(?:в|at)\s+([A-ZА-ЯЁ][\w .&-]{1,40})$", head)  # «Head of Payments в Acme»
+        if m and not company:
+            head, company = m.group(1), m.group(2).strip()
+        title = head.strip(" ,.;:")
+    place = _field(plain, "локация", "location") or next(
+        (re.sub(r"^📍\s*", "", l) for l in lines[:10] if l.startswith("📍")), ""
+    )
+    first, bar, rest = place.partition("|")
+    if bar and _CY_COMPANY_RX.search(first):  # «📍 ACME LIMITED | Лимассол, Кипр | Офис»
+        company, place = company or first.strip(), rest
+    left = _CY_PLACE_NOISE_RX.sub("", _CY_PLACE_RX.sub("", re.sub(r"\(.*?\)", "", place)))
+    left = re.sub(r"[\s,/|]+", " ", left).strip()
+    fmt = " ".join([_field(plain, "формат", "format"), *(l for l in lines[:10] if l.startswith("💻"))])
+    cyprus = bool(_CY_PLACE_RX.search(f"{place} {tail} {' '.join(tags)}"))
+    location = _join_location([
+        "Cyprus" if cyprus else "",
+        # what is left of the place: names only (Poland Georgia), not «ready to relocate» or «1. QA …»
+        _short_place(left, 40) if re.fullmatch(r"[A-ZА-ЯЁ][\w-]*(?: [A-ZА-ЯЁ][\w-]*)*", left) else "",
+        *_labels(_FORMAT_LABELS + _EXTRA_LABELS, place, fmt, tail),
+        *(_TAG_LABELS[t] for t in tags if t in _TAG_LABELS),
+    ])
+    from . import salary as salary_rules
+
+    salary = next((l[:80] for l in lines[:25] if _SALARY_WORD_RX.search(l) and salary_rules.parse(l)), "") or next(
+        (m.group().strip() for l in lines[:8] if (m := _SALARY_RX.search(l))), ""
+    )
+    handles = [h for h in _HANDLE_RX.findall(plain) if h.lower() != "@" + channel.lower()]
+    return [TgJob(
+        channel=channel, posted=when, title=" ".join(title.split()), company=company or "—",
+        location=location, salary=salary, url=_vacancy_link(_external_links(text)),
+        contact=handles[0] if handles else "", post_url=f"https://t.me/{channel}/{post_id}", text=plain,
+    )]
+
+
+# --- free-format channels: @deffic_vacancies, @vibecodingjob, @jobscode ---
+# a field glued to the title: «Fullstack Developer (Python)Компания: Acme»
+_FF_GLUED_RX = re.compile(r"(?<=\S)(?=(?:Компания|Формат(?: работы)?|Локация|Зарплата|Занятость|ЗП):)")
+_FF_PREFIX_RX = re.compile(
+    r"^(?:вакансия|vacancy|job\s+opening|открыта\s+вакансия|we['’]?re\s+hiring|we\s+are\s+hiring|hiring"
+    r"|we['’]?re\s+looking\s+for(?:\s+an?)?|we\s+are\s+looking\s+for(?:\s+an?)?|ищем|ищу)\b[\s:–—-]*",
+    re.I,
+)
+# «🔆Должность - Разработчик Python» — a field with a dash instead of a colon
+_FF_DASH_FIELD_RX = re.compile(
+    r"^\W*(должность|вакансия|позиция|компания|локация|формат(?: работы)?|зарплата)\s+[-–—]\s+(.+)", re.I
+)
+# the tail of the phrase after the title: «Senior DevOps Engineer to join an international…», «SRE в российскую компанию»
+_FF_TAIL_RX = re.compile(r"\s+(?:to join|to work|for (?:a|an|our)|в команду|в компанию|который|которая|в [а-яё]).*$")
+_FF_AT_COMPANY_RX = re.compile(r"(.+?)\s+(?:в|at)\s+[«\"]?([A-ZА-ЯЁ][\w .&-]{1,40}?)[»\"]?$")
+_FF_TITLE_KEYS = ("вакансия", "должность", "позиция", "position", "role", "роль")
+_FF_PLACE_KEYS = ("локация", "location", "формат", "формат работы", "work format", "format", "город")
+_FF_FORMAT_LINE_RX = re.compile(r"формат|format|удал[её]н|remote|гибрид|hybrid|релокац|relocat", re.I)
+_FF_TAG_LABELS = {
+    "удаленка": "remote", "удалёнка": "remote", "remote": "remote", "гибрид": "hybrid",
+    "relocation": "relocation support", "релокация": "relocation support",
+}
+_FF_RESUME_TAGS = {"резюме", "ищуработу", "resume", "cv", "lookingforjob"}
+
+
+def _ff_fields(lines: list[str]) -> dict[str, str]:
+    """«Key: value» fields and headings without a value («💼 Вакансия», the title on the next line)."""
+    fields: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        dash = _FF_DASH_FIELD_RX.match(line)
+        if dash:
+            fields.setdefault(dash.group(1).lower(), dash.group(2).strip())
+            continue
+        key, sep, value = line.partition(":")
+        key = re.sub(r"^\W+", "", key).strip().lower()
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if sep and value.strip() and len(key) <= 20:
+            fields.setdefault(key, value.strip())
+        elif not sep and key == "компания и роль" and nxt:
+            # «Acme — Старший разработчик Python» in one line, or company and title on two lines
+            company, one_line, role = re.sub(r"^[-–•\s]+", "", nxt).partition(" — ")
+            fields.setdefault("компания", company.strip())
+            if one_line or i + 2 < len(lines):
+                fields.setdefault("вакансия", role.strip() if one_line else lines[i + 2])
+        elif not value.strip() and key in (*_FF_TITLE_KEYS, *_FF_PLACE_KEYS, "компания", "зарплата") and nxt:
+            fields.setdefault(key, nxt)
+    return fields
+
+
+_FF_EN_FORMAT_RX = re.compile(
+    r"\b(?:fully\s+)?(?:remote|hybrid|office|on-?site|full[- ]time|part[- ]time|time\s*zones?)\b", re.I
+)
+
+
+def _ff_place(place: str) -> str:
+    """«Remote (UTC+2 to UTC+4) time zones», «гибрид (Лимассол)» -> labels and the place without format words."""
+    return _join_location([_ru_format(_FF_EN_FORMAT_RX.sub(" ", place)), *_labels(_FORMAT_LABELS + _EXTRA_LABELS, place)])
+
+
+def _ff_title(line: str) -> str:
+    line = re.sub(r"^[\W_]+", "", unicodedata.normalize("NFKC", line))
+    return _FF_PREFIX_RX.sub("", line).strip(" .,;:")
+
+
+def parse_freeform(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJob]:
+    """Free-form recruiter posts: a line of hashtags, the title in one of the first lines
+    («🔥Senior Python Developer», «We’re Hiring: …», «Python Developer в «Acme»») or in a «Вакансия:» field;
+    company and place from the fields «Компания:», «Локация:», «Формат работы:», «📍 …»; the work format also
+    from hashtags (#удаленка, #relocation) and from lines about the format in the text.
+    """
+    text = _to_text(raw)
+    plain = _FF_GLUED_RX.sub("\n", _plain(text))
+    tags = [t.lower() for t in _HASHTAG_RX.findall(plain)]
+    if _FF_RESUME_TAGS & set(tags):
+        return []
+    lines = [l.strip() for l in plain.split("\n") if l.strip() and not re.fullmatch(r"(?:#\w+[\s,]*)+", l.strip())]
+    fields = _ff_fields(lines[:30])
+    title = next((_ff_title(fields[k]) for k in _FF_TITLE_KEYS if fields.get(k)), "")
+    if not title or not c.TG_ROLE_RX.search(title):
+        title = next(
+            (t for t in (_ff_title(l) for l in lines[:8]) if len(t) <= 110 and c.TG_ROLE_RX.search(t)), ""
+        )
+    if not title:
+        return []
+    parts = re.split(r"\s+[—–·|]\s+", title, maxsplit=1)  # «DevOps Engineer · Remote», «QA — Globex»
+    head, tail = parts[0], parts[1] if len(parts) > 1 else ""
+    company = fields.get("компания") or fields.get("company") or ""
+    m = _FF_AT_COMPANY_RX.match(head)
+    if m and not re.match(r"[а-яё]", m.group(2)):
+        head, company = m.group(1), company or m.group(2)
+    head = _FF_TAIL_RX.sub("", head).strip(" .,;:")
+    if tail and not company and not _FORMAT_ONLY_RX.search(tail) and len(tail) <= 40:
+        company, tail = tail, ""
+    if tail and company and tail.strip(" .").lower() in company.lower():
+        tail = ""  # «Senior Python Developer — Acme.» together with «Компания: Acme»
+    places = [fields[k] for k in _FF_PLACE_KEYS if fields.get(k)]
+    # «📍 Лимассол · Ереван | гибрид»; a «📍 Формат работы» heading and a «📍 Локация: …» field
+    places += [l.lstrip("📍 ") for l in lines[:12] if l.startswith("📍") and ":" not in l
+               and re.sub(r"^\W+", "", l).strip().lower() not in _FF_PLACE_KEYS]
+    if tail:
+        places.append(tail)
+    # the format in the body: «Полностью удалённый формат работы», «Work format: Remote (UTC+2…)»
+    body_fmt = [l for l in lines[:40] if len(l) <= 300 and _FF_FORMAT_LINE_RX.search(l)]
+    location = _join_location([
+        *(_ff_place(p) for p in places[:3]),
+        *_labels(_FORMAT_LABELS + _EXTRA_LABELS, *body_fmt),
+        *(_FF_TAG_LABELS[t] for t in tags if t in _FF_TAG_LABELS),
+    ])
+    from . import salary as salary_rules
+
+    pay = fields.get("зарплата") or fields.get("зп") or fields.get("з/п") or ""
+    salary = pay[:80] if pay and salary_rules.parse(pay) else next(
+        (l[:80] for l in lines[:30] if _SALARY_WORD_RX.search(l) and salary_rules.parse(l)), ""
+    )
+    handles = [h for h in _HANDLE_RX.findall(plain) if h.lower() != "@" + channel.lower()]
+    return [TgJob(
+        channel=channel, posted=when, title=" ".join(head.split()), company=company.strip(" «»\"") or "—",
+        location=location, salary=salary, url=_vacancy_link(_external_links(text)),
+        contact=handles[0] if handles else "", post_url=f"https://t.me/{channel}/{post_id}", text=plain,
+    )]
+
+
+# --- @vibejobsru: auto-posts from vibejobs.ru ---
+VIBEJOBS_JOB_RX = re.compile(r"https://vibejobs\.ru/jobs/[\w-]+")
+_VJ_FACT_RX = re.compile(r"<small>(Формат|Локация)</small>\s*<b>([^<]{1,80})</b>")
+
+
+def _vibejobs_place(place: str) -> str:
+    """«Удаленка - Онлайн», «Гибрид - Тбилиси», «Canada (Remote)», «Anywhere», «Не указано»
+    -> location labels."""
+    labels = _labels(_FORMAT_LABELS, place)
+    if re.search(r"anywhere|worldwide|любой точки", place, re.I):
+        labels += ["remote", "worldwide"]
+    rest = re.sub(r"(?i)не указан\w*|удал[её]нк?а?|гибрид|офис|онлайн|remote|anywhere|worldwide|\(\s*\)", " ", place)
+    rest = re.sub(r"\s+", " ", rest).strip(" -,()")
+    return _join_location([rest if len(rest) <= 60 else "", *labels])
+
+
+def parse_vibejobs(channel: str, post_id: int, when: datetime, raw: str) -> list[TgJob]:
+    """@vibejobsru: «**Title**», «🏢 Company», «💰 Salary», «📍 Place», a truncated description
+    and a link to vibejobs.ru, which has the full text (fill_vibejobs)."""
+    text = _to_text(raw)
+    head = re.match(rf"\s*{B_OPEN}(.*?){B_CLOSE}", text, re.S)
+    plain = _plain(text)
+    link = VIBEJOBS_JOB_RX.search(raw)
+    if not head or not link:
+        return []
+    pick = {e: next((l.split(e, 1)[1].strip() for l in plain.split("\n") if l.startswith(e)), "") for e in "🏢💰📍"}
+    pay = pick["💰"]
+    amount = re.match(r"\d[\d\s]*", pay)
+    # «481 300–574 300 $» is a yearly or wrong dollar range: keep it out of the salary base
+    if re.search(r"[$€]", pay) and amount and int(re.sub(r"\D", "", amount.group())) >= 100_000:
+        pay = ""
+    return [TgJob(
+        channel=channel, posted=when, title=" ".join(_plain(head.group(1)).split()), company=pick["🏢"] or "—",
+        location=_vibejobs_place(pick["📍"]), salary=pay, url=link.group(), contact="",
+        post_url=f"https://t.me/{channel}/{post_id}", text=plain, full_text=False,
+    )]
+
+
+def fill_vibejobs(http: HttpClient, job: TgJob) -> None:
+    """Full text from the vibejobs.ru page (JSON-LD JobPosting); remote by jobLocationType."""
+    from .models import html_to_text
+    from .sites import _jsonld
+
+    try:
+        r = http.get(job.url)
+    except FetchError as e:
+        log.warning("vibejobs %s: %s", job.url, e)
+        return
+    posting = _jsonld(r.text, "JobPosting") if r.status_code == 200 else {}
+    body = html_to_text(posting.get("description") or "").strip()
+    if not body:
+        return
+    job.text, job.full_text = f"{job.title}\n{body}", True
+    # the facts block: <small>Формат</small><b>Офис</b> … <small>Локация</small><b>Дубай, ОАЭ</b>
+    facts = {k.lower(): v.strip() for k, v in _VJ_FACT_RX.findall(r.text)}
+    remote = "remote" if posting.get("jobLocationType") == "TELECOMMUTE" else ""
+    place = _vibejobs_place(f"{facts.get('формат', '')} {facts.get('локация', '')}".strip())
+    job.location = _join_location([remote, place, *job.location.split(", ")])
+    if job.company == "—":
+        job.company = (posting.get("hiringOrganization") or {}).get("name") or "—"
+
+
 PARSERS: dict[str, Parser] = {
     "youritjob": parse_youritjob, "af_job_board": parse_af_job_board, "JobOfferInside": parse_offer_inside,
     "job_python": parse_job_python, "pythonrabota": parse_pythonrabota, "habr_career": parse_habr_digest,
@@ -608,6 +936,12 @@ PARSERS: dict[str, Parser] = {
     "hiddengurus": parse_hiddengurus,
     "dev_connectablejobs": parse_zarubezhom,
     "opento_dev": parse_opento,
+    "cyithr": parse_cyithr,
+    "jobs404": parse_jobs404,
+    "deffic_vacancies": parse_freeform,
+    "vibecodingjob": parse_freeform,
+    "jobscode": parse_freeform,
+    "vibejobsru": parse_vibejobs,
 }
 SHORT_POST_CHANNELS = {"af_job_board", "choicy_work", "JobOfferInside", "habr_career"}  # posts lack the full text
 # channels where vacancies are reposts from company channels: forwarded posts are not skipped
@@ -700,10 +1034,18 @@ def collect(http: HttpClient) -> tuple[list[TgJob], list[str]]:
                     job.full_text = False
                 if job.salary:
                     SALARY_POSTS.append(job)
+                vibejobs = bool(VIBEJOBS_JOB_RX.match(job.url))
                 if not classify(job):
-                    continue
-                if "telegra.ph/" in job.url and not job.full_text:
-                    fill_telegraph(http, job)
+                    # on vibejobs.ru the format is often only on the page («📍 Не указано»): open it when
+                    # the title fits; other posts are not worth a page request
+                    if not (vibejobs and not job.location and filters.role_ok(job.title, job.text)):
+                        continue
+                    fill_vibejobs(http, job)
+                    job.marks.clear()
+                    if not classify(job):
+                        continue
+                elif not job.full_text and ("telegra.ph/" in job.url or vibejobs):
+                    (fill_vibejobs if vibejobs else fill_telegraph)(http, job)
                     job.marks.clear()
                     if not classify(job):
                         continue

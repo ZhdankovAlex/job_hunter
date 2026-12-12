@@ -1,9 +1,9 @@
 """Editing the CV base (cv/base.toml) from the web UI: Summary with achievements, experience with bullets,
-education, languages and publications.
+projects, CV skills, the cover letter template, STAR stories, education, languages and publications.
 
 Writes through tomlkit: the file is parsed together with comments and formatting, and only the values that
 really changed are touched — comments, key order and the other sections stay as they were. Lists
-([[summary.achievements]], [[experience]], [[experience.bullets]]) are matched by position: the i-th item of
+([[summary.achievements]], [[experience]], [[projects]], [[skills]] and the items inside them) are matched by position: the i-th item of
 the form edits the i-th block of the file, extra blocks are removed from the end, new ones are appended.
 
 Keys the form does not show (industries, your own notes) come in `extra` and are written back as they were.
@@ -222,6 +222,12 @@ def _sync_aot(parent: Any, key: str, items: list[dict[str, Any]], nested: str | 
         _sync_table(current[i], item, nested)
     while len(current) > len(items):
         del current[len(current) - 1]
+    if len(items) > len(current) and len(current):
+        # the list is the last section of the file: the last item has no blank line at its tail and a new one would stick to it
+        leaf = _leaf(current[-1], nested)
+        body = leaf.value.body
+        if not (body and body[-1][0] is None and isinstance(body[-1][1], Whitespace)):
+            leaf.add(tomlkit.nl())
     for item in items[len(current):]:
         current.append(_new_table(item, nested))
     if comments and len(current):
@@ -361,3 +367,255 @@ def save_other(education: dict[str, str], languages: str, publications: str) -> 
         raise ValueError("the base reads differently than intended after the edit — not written")
     write_text(src, text, newline)
     return read_other()
+
+
+# --- projects and CV skills ------------------------------------------------------------------------------------
+
+PROJECT_KEYS = ("name", "kind", "link", "intro", "stack", "requires", "bullets_max", "bullets")
+SKILL_GROUP_KEYS = ("group", "only_ai", "requires", "items")
+SKILL_ITEM_KEYS = ("text", "always")
+
+
+def _project_out(p: dict) -> dict[str, Any]:
+    known, extra = _split(p, PROJECT_KEYS)
+    return {"name": known.get("name", ""), "kind": known.get("kind", ""), "link": known.get("link", ""),
+            "intro": known.get("intro", ""), "stack": list(known.get("stack", [])),
+            "requires": list(known.get("requires", [])), "bullets_max": int(known.get("bullets_max", 3)),
+            "bullets": [_bullet_out(b) for b in known.get("bullets", [])], "extra": extra}
+
+
+def _skill_group_out(g: dict) -> dict[str, Any]:
+    known, extra = _split(g, SKILL_GROUP_KEYS)
+    items = []
+    for i in known.get("items", []):
+        item, item_extra = _split(i, SKILL_ITEM_KEYS)
+        items.append({"text": item.get("text", ""), "always": bool(item.get("always")), "extra": item_extra})
+    return {"group": known.get("group", ""), "only_ai": bool(known.get("only_ai")),
+            "requires": list(known.get("requires", [])), "items": items, "extra": extra}
+
+
+def read_projects() -> dict[str, Any]:
+    """[[projects]] — pet projects with bullets [[projects.bullets]]; they go into the CV only when `requires` matches."""
+    base = tomllib.loads(path().read_text(encoding="utf-8"))
+    return {"projects": [_project_out(p) for p in base.get("projects", [])], "file": path().name}
+
+
+def read_skills() -> dict[str, Any]:
+    """[[skills]] — the skill groups of the CV Skills section (not the matching weights from profile.toml)."""
+    base = tomllib.loads(path().read_text(encoding="utf-8"))
+    return {"groups": [_skill_group_out(g) for g in base.get("skills", [])], "file": path().name}
+
+
+def _project_in(p: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": _clean(p["name"]), "kind": _clean(p.get("kind", "")),
+                           "link": _clean(p.get("link", "")), "intro": _clean(p.get("intro", "")),
+                           "stack": _strs(p.get("stack", [])), "requires": _strs(p.get("requires", [])),
+                           "bullets_max": p["bullets_max"]}
+    return {**out, **_extra(p, PROJECT_KEYS), "bullets": [_bullet_in(b) for b in p["bullets"]]}
+
+
+def _inline_items(items: list[dict[str, Any]]) -> Any:
+    """The group's items as a multi-line array of inline tables, like in a hand-filled file
+    (tomlkit would write it all on one line). Compares equal to a plain list of dicts."""
+    rows = "".join("  { " + ", ".join(f"{tomlkit.key(k).as_string()} = {tomlkit.item(v).as_string()}" for k, v in item.items()) + " },\n"
+                   for item in items)
+    return tomlkit.parse(f"x = [\n{rows}]\n")["x"]
+
+
+def _skill_group_in(g: dict) -> dict[str, Any]:
+    items = []
+    for i in g["items"]:
+        if text := _clean(i["text"]):
+            item: dict[str, Any] = {"text": text}
+            if i.get("always"):
+                item["always"] = True
+            items.append({**item, **_extra(i, SKILL_ITEM_KEYS)})
+    out: dict[str, Any] = {"group": _clean(g["group"])}
+    if g.get("only_ai"):
+        out["only_ai"] = True
+    if requires := _strs(g.get("requires", [])):
+        out["requires"] = requires
+    return {**out, **_extra(g, SKILL_GROUP_KEYS), "items": _inline_items(items)}
+
+
+@locked
+def save_projects(projects: list[dict]) -> dict[str, Any]:
+    """Writes [[projects]] with bullets; an empty list removes the section. Returns what is read back.
+
+    Raises:
+        ValueError: the file reads differently after the edit, broken characters.
+    """
+    items = [_project_in(p) for p in projects]
+    doc, newline, src = _load()
+    if items:
+        _sync_aot(doc, "projects", items, nested="bullets")
+    elif "projects" in doc:
+        del doc["projects"]
+    text = _dump(doc)
+    if tomllib.loads(text).get("projects", []) != items:
+        raise ValueError("the base reads differently than intended after the edit — not written")
+    write_text(src, text, newline)
+    return read_projects()
+
+
+@locked
+def save_skills(groups: list[dict]) -> dict[str, Any]:
+    """Writes [[skills]] — groups and items; returns what is read back.
+
+    Raises:
+        ValueError: a group with no items, the file reads differently after the edit, broken characters.
+    """
+    items = [_skill_group_in(g) for g in groups]
+    if empty := [g["group"] for g in items if not g["items"]]:
+        raise ValueError(f"a group has no skills: {', '.join(empty)}")
+    doc, newline, src = _load()
+    _sync_aot(doc, "skills", items)
+    text = _dump(doc)
+    if tomllib.loads(text).get("skills") != items:
+        raise ValueError("the base reads differently than intended after the edit — not written")
+    write_text(src, text, newline)
+    return read_skills()
+
+
+# --- cover letter template ([cover], [[cover.soft]]) -------------------------------------------------------------
+
+COVER_KEYS = ("greeting", "intro", "opening", "lead_short", "lead_full", "missing", "closing", "sign")
+SOFT_KEYS = ("text", "topics", "requires")
+# which substitutions each phrase understands (cover_letter.build); any other braces are a build error
+COVER_FIELDS = {"company", "title"}
+COVER_FIELDS_MISSING = COVER_FIELDS | {"missing"}
+COVER_LABELS = {"greeting": "Greeting", "intro": "Who I am", "opening": "Why I write",
+                "lead_short": "List heading — short letter", "lead_full": "List heading — full letter",
+                "missing": "What my experience lacks — full letter", "closing": "Call to talk", "sign": "Signature"}  # as on the page
+
+
+def _soft_out(s: Any) -> dict[str, Any]:
+    if isinstance(s, str):  # soft = ["...", "..."] — the short form without topics
+        return {"text": s, "topics": [], "requires": [], "extra": {}}
+    known, extra = _split(s, SOFT_KEYS)
+    return {"text": known.get("text", ""), "topics": list(known.get("topics", [])),
+            "requires": list(known.get("requires", [])), "extra": extra}
+
+
+def read_cover() -> dict[str, Any]:
+    """[cover] — the phrases of the letter template (empty — the default phrase) and [[cover.soft]] — "how I work"."""
+    from . import cover_letter
+
+    cover = tomllib.loads(path().read_text(encoding="utf-8")).get("cover", {})
+    return {"fields": {k: str(cover.get(k, "")) for k in COVER_KEYS},
+            "defaults": {k: str(cover_letter.DEFAULT_COVER.get(k, "")) for k in COVER_KEYS},
+            "soft": [_soft_out(s) for s in cover.get("soft", [])], "file": path().name}
+
+
+def check_template(key: str, text: str) -> None:
+    """The template phrase will build: only known substitutions, curly braces in pairs.
+
+    Raises:
+        ValueError: an unknown substitution or a lone brace — with the name of the phrase.
+    """
+    import string
+
+    allowed = COVER_FIELDS_MISSING if key == "missing" else COVER_FIELDS
+    label = f"\"{COVER_LABELS.get(key, key)}\""
+    try:
+        names = [name for _, name, _, _ in string.Formatter().parse(text) if name is not None]
+    except ValueError as e:
+        raise ValueError(f"{label}: a lone curly brace — to put a brace in the text write {{{{ or }}}}") from e
+    if bad := [n for n in names if n not in allowed]:
+        raise ValueError(f"{label}: unknown substitution {{{bad[0]}}} — allowed: {', '.join('{' + a + '}' for a in sorted(allowed))}")
+
+
+def _soft_in(s: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {"text": _clean(s["text"]), "topics": _strs(s.get("topics", []))}
+    if requires := _strs(s.get("requires", [])):
+        out["requires"] = requires
+    return {**out, **_extra(s, SOFT_KEYS)}
+
+
+@locked
+def save_cover(fields: dict[str, str], soft: list[dict]) -> dict[str, Any]:
+    """Writes the [cover] phrases (an empty one removes the key, the letter takes the default phrase) and [[cover.soft]].
+
+    Raises:
+        ValueError: a phrase will not build (unknown substitution, lone brace), the file reads differently
+            after the edit, broken characters.
+    """
+    values = {k: _clean(fields.get(k, "")) for k in COVER_KEYS}
+    for key, text in values.items():
+        check_template(key, text)
+    items = [_soft_in(s) for s in soft]
+    doc, newline, src = _load()
+    if "cover" not in doc:
+        doc["cover"] = tomlkit.table()
+    cover = doc["cover"]
+    # in tomlkit the list [[cover.soft]] is the last key of the table: a new phrase after it would land in the text
+    # under the last item; while the phrases are edited it is taken off (like nested items in _sync_table)
+    sub = cover.get("soft")
+    if sub is not None:
+        del cover["soft"]
+    _set_keys(doc, "cover", {k: v or None for k, v in values.items()})
+    if items:
+        if sub is not None:
+            cover["soft"] = sub
+        _sync_aot(cover, "soft", items)
+    text = _dump(doc)
+    got = tomllib.loads(text).get("cover", {})
+    if ({k: got.get(k, "") for k in COVER_KEYS} != values or got.get("soft", []) != items):
+        raise ValueError("the base reads differently than intended after the edit — not written")
+    write_text(src, text, newline)
+    return read_cover()
+
+
+# --- stories for behavioral questions ([[stories]]) --------------------------------------------------------------
+
+STORY_KEYS = ("title", "questions", "topics", "draft", "source", "situation", "action", "result")
+
+
+def _story_out(s: dict) -> dict[str, Any]:
+    known, extra = _split(s, STORY_KEYS)
+    return {"title": known.get("title", ""), "questions": list(known.get("questions", [])),
+            "topics": list(known.get("topics", [])), "draft": bool(known.get("draft")),
+            "source": known.get("source", ""), "situation": known.get("situation", ""),
+            "action": known.get("action", ""), "result": known.get("result", ""), "extra": extra}
+
+
+def read_stories() -> dict[str, Any]:
+    """[[stories]] — STAR stories for behavioral questions (interview_prep.BEHAVIORAL) and where they come from:
+    `source` is the workplace or the project from the base the story is built on."""
+    base = tomllib.loads(path().read_text(encoding="utf-8"))
+    sources = [j.get("company", "") for j in base.get("experience", [])] + [p.get("name", "") for p in base.get("projects", [])]
+    return {"stories": [_story_out(s) for s in base.get("stories", [])],
+            "sources": [s for s in dict.fromkeys(sources) if s], "file": path().name}
+
+
+def _story_in(s: dict) -> dict[str, Any]:
+    """Key order as in a hand-filled base; draft and source are written only when set."""
+    out: dict[str, Any] = {"title": _clean(s["title"]), "questions": _strs(s.get("questions", [])),
+                           "topics": _strs(s.get("topics", []))}
+    if s.get("draft"):
+        out["draft"] = True
+    if source := _clean(s.get("source", "")):
+        out["source"] = source
+    for key in ("situation", "action", "result"):
+        out[key] = _clean(s.get(key, ""))
+    return {**out, **_extra(s, STORY_KEYS)}
+
+
+@locked
+def save_stories(stories: list[dict]) -> dict[str, Any]:
+    """Writes [[stories]]; an empty list removes the section. Returns what is read back.
+
+    Raises:
+        ValueError: the file reads differently after the edit, broken characters.
+    """
+    items = [_story_in(s) for s in stories]
+    doc, newline, src = _load()
+    if items:
+        _sync_aot(doc, "stories", items)
+    elif "stories" in doc:
+        del doc["stories"]
+    text = _dump(doc)
+    if tomllib.loads(text).get("stories", []) != items:
+        raise ValueError("the base reads differently than intended after the edit — not written")
+    write_text(src, text, newline)
+    return read_stories()

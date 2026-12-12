@@ -26,6 +26,9 @@ BEHAVIORAL = {
     "incident": "Tell me about a production incident you were involved in. What was your role?",
     "ownership": "Tell me about the riskiest change you owned end to end.",
 }
+# labels of the questions on the Preparation page (and in story labels)
+BEHAVIORAL_LABELS = {"initiative": "initiative", "early_detection": "spotted it early", "pushback": "proposed another way",
+                     "research": "unfamiliar area", "incident": "incident", "ownership": "ownership"}
 QUESTIONS_TO_ASK = [
     "Which team would I join, and what is it building right now? What would my first 3 months look like?",
     "What does the stack look like day to day — languages, databases, messaging, deployment?",
@@ -91,8 +94,8 @@ def build(company: str, title: str, text: str, location: str = "") -> dict:
         f"{current['company']} is a {intro[0].lower()}{intro[1:]}",
         "There I " + "; ".join(top) + ".",
         f"Day to day I work with {', '.join(stack)}." if stack else "",
-        f"Before that I spent almost four years at {previous['company']} as a {previous['title']}, where I "
-        + _headline(previous["bullets"][0]["text"]) + ".",
+        f"Before that I worked at {previous['company']} as a {previous['title']}, where I "
+        + _headline(previous["bullets"][0]["text"]) + "." if previous is not current else "",
         "Which project would you like me to go deeper into?",
     ]
 

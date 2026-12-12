@@ -97,7 +97,8 @@ def to_job(raw: dict, query: str) -> Job:
         company=raw.get("company") or "",
         title=raw.get("title") or "",
         location=location,
-        url=_clean_url(raw.get("url") or ""),
+        # url can be empty (vacancies from some aggregated boards): then the link goes through freehire
+        url=_clean_url(raw.get("url") or raw.get("apply_url") or ""),
         posted=parse_date(raw.get("posted_at") or raw.get("created_at")),
         # the search cuts the description — skills from the catalogue are appended so scoring sees them
         description=html_to_text(raw.get("description")) + "\nSkills: " + ", ".join(skills),

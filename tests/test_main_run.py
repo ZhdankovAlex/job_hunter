@@ -119,3 +119,18 @@ def test_run_job_without_description(isolated):
 
     jobs = json.loads((tmp_path / "state" / "jobs_latest.json").read_text(encoding="utf-8"))
     assert [j["title"] for j in jobs] == ["Senior Python Developer"]
+
+
+def test_run_banned_company(isolated, use_settings):
+    """A company from banned_companies disappears entirely: not in the vacancies JSON, not in the report."""
+    tmp_path, _ = isolated
+    use_settings(banned_companies=["Acme Inc."])
+    args = argparse.Namespace(only="", limit=None, rediscover=False, no_aggregators=True, no_freehire=True,
+                              no_telegram=True, no_applied=True)
+
+    main.run(args)
+
+    jobs = json.loads((tmp_path / "state" / "jobs_latest.json").read_text(encoding="utf-8"))
+    assert jobs == []
+    html = (tmp_path / "reports" / "latest.html").read_text(encoding="utf-8")
+    assert "Senior Python Developer" not in html

@@ -6,7 +6,8 @@
 
 - **Keywords**: python / django / flask / fastapi / postgres(ql) / backend in the title or the description.
   The title must also be an engineering role and must not be frontend / mobile / QA / intern / junior, etc.
-  (`filters.role_ok`: `ROLE_CORE_RX` and its neighbours, `TITLE_EXCLUDE_RX` in `config.py`).
+  (`filters.role_ok`: `ROLE_CORE_RX` and its neighbours, `TITLE_EXCLUDE_RX` in `config.py`). "Solutions Architect"
+  (presales) is excluded too unless the title also says engineer or developer.
 - **Location**: the home country (`[home]` in `settings.toml`), remote with a worldwide / EMEA / Europe marker,
   or plain "Remote" without a region. Remote only in US / Canada / APAC / LATAM is dropped. Remote bound to a
   specific European country is shown with `❓` (if `country_bound_remote = true`).
@@ -70,7 +71,12 @@ Staffing (`staffing_blacklist.txt`): staffing agencies and marketplaces (names a
 with "Contract" in the title, and texts that mention outstaffing / outsourcing / "for one of our clients" go to the
 "Staffing/outsourcing" appendix.
 
+`banned_companies` in `settings.toml`: companies you never apply to. Their vacancies (and the same name with a
+tail, e.g. "Acme Labs" for the entry "Acme") appear nowhere: not in the report, not in the rejected list, not in the
+top and Telegram. Brands of one company are separate entries.
+
 The same vacancy (company + title) in several locations is merged into one row.
+Different vacancy IDs in the links with dissimilar texts stay separate rows (`keys.same_posting`).
 
 ## Experience and an office with relocation
 

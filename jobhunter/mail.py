@@ -32,7 +32,7 @@ BODY_CHARS = 4000  # how much letter text to keep and parse
 # ATS and job sites: the company is in the sender name or the subject, not in the domain
 ATS_DOMAINS_RX = re.compile(
     r"greenhouse(?:-mail)?\.io|lever\.co|ashbyhq\.com|workable(?:mail)?\.com|teamtailor(?:-mail)?\.com|"
-    r"recruitee(?:-mailbox)?\.com|bamboohr\.com|breezy\.hr|smartrecruiters\.com|myworkday(?:jobs)?\.com|workday\.com|"
+    r"recruitee(?:-mailbox|-inbox)?\.com|bamboohr\.com|breezy\.hr|smartrecruiters\.com|myworkday(?:jobs)?\.com|workday\.com|"
     r"personio\.\w+|pinpointhq\.com|comeet\.\w+|jobvite\.com|icims\.\w+|successfactors\.\w+|eightfold\.ai|"
     r"huntflow\.\w+|hh\.ru|headhunter\.\w+|career\.habr\.com|habr\.com|linkedin\.com|djinni\.co|"
     r"getmatch\.ru|hirify\.\w+|welcometothejungle\.com|join\.com|otta\.com|wellfound\.com|indeed\.com|"
@@ -52,6 +52,8 @@ _PERSON_RX = re.compile(r"^[A-ZА-ЯЁ][a-zа-яёćčšžđ'-]+\.?\s+[A-ZА-Я�
 # a "company" that is really a job title: "Backend Engineer", "Senior Python Developer"
 _ROLE_NAME_RX = re.compile(
     r"\b(?:engineer|developer|software engineer|python|backend|position|role|vacancy|вакансия|разработчик)\b", re.I)
+# "... - your application's with us." is a piece of a phrase, not a name: lowercase pronouns are not in names
+_SENTENCE_NAME_RX = re.compile(r"\b(?:your|our|you|we|us)\b")
 FREE_MAIL_RX = re.compile(
     r"gmail\.com|googlemail\.com|yandex\.\w+|ya\.ru|mail\.ru|bk\.ru|inbox\.ru|list\.ru|outlook\.\w+|"
     r"hotmail\.\w+|live\.\w+|icloud\.com|me\.com|proton(?:mail)?\.\w+|yahoo\.\w+|gmx\.\w+",
@@ -82,8 +84,9 @@ def _own_names() -> set[str]:
 # company in the subject: "Thank you for applying to Acme", "Your application was sent to Globex",
 # "Interview with Initech", and the same on Russian job sites ("Отклик на вакансию … в компанию «Ромашка»")
 _SUBJECT_COMPANY_RXS = [
-    # "... Senior Software Engineer at NVIDIA" — the company after the last "at" at the end of the subject
-    re.compile(r"\b(?i:at)\s+(?P<c>[A-Z][\w&.'’-]{1,30}(?:\s[A-Z][\w&.'’-]{1,30})?)\s*[!.]?\s*$"),
+    # "... Senior Software Engineer at Acme", "Python-разработчик в Acme Robotics" — the company after the
+    # last "at" / "в" at the end of the subject
+    re.compile(r"\b(?i:at|в)\s+(?P<c>[A-Z][\w&.'’-]{1,30}(?:\s[A-Z][\w&.'’-]{1,30})?)\s*[!.]?\s*$"),
     # «Your Application at Acme – …», «Thank you for applying to Acme + Globex Labs!»
     re.compile(r"(?i:applying|application|applied|interest|sent)\s+(?:to|at|for|with|in)\s+(?:the\s+)?"
                r"(?P<c>[A-Z0-9][\w&.'’+ -]{1,40}?)"
@@ -92,7 +95,9 @@ _SUBJECT_COMPANY_RXS = [
     re.compile(r"application was sent to\s+(?P<c>[\w&'’+-][\w&.'’+ -]{0,38}?)\.?\s*$", re.I),
     re.compile(r"(?i:interview|call|chat|meeting|invitation|offer|update|next steps?|introduction|request)\s+"
                r"(?i:with|from|at|to|for)\s+"
-               r"(?P<c>[A-Z0-9][\w&.'’ -]{1,40}?)(?=\s*(?:[^\w\s&.'’-]|$)|\s+(?:for|team|on|@)\b)"),
+               # "Your interview with Acme is confirmed — Fri, Dec 4": a verb after the name cuts it off
+               r"(?P<c>[A-Z0-9][\w&.'’ -]{1,40}?)"
+               r"(?=\s*(?:[^\w\s&.'’-]|$)|\s+(?:for|team|on|@|is|was|has|have|are|will)\b)"),
     re.compile(r"^(?P<c>[A-Z][\w&.'’]{1,30}) is on it\b"),  # Greenhouse: «Acme is on it!»
     re.compile(r"(?:applying|interest)\s+(?:to|in)\s+(?P<c>[a-z][\w&.'’-]{2,30})\.?\s*$"),
     re.compile(r"invited by\s+(?P<c>[A-Z0-9][\w&.'’-]{1,30}(?:\s[A-Z][\w&.'’-]{1,30})?)"),
@@ -100,6 +105,28 @@ _SUBJECT_COMPANY_RXS = [
     re.compile(r"\s[-–—|]\s(?P<c>[\w&'’][\w&.'’ ]{1,30}?)\.?\s*$"),
     re.compile(r"(?:в компани[июи]|от компании|компания)\s+[«\"]?(?P<c>[^»\"\n,.!]{2,40})", re.I),
 ]
+# "... at Acme Robotics — Remote": a work format at the end of the subject is not a company, it is cut off before the search
+_SUBJECT_DASH_RX = re.compile(r"\s[-–—|]\s")
+_WORK_FORMAT_RX = re.compile(
+    r"\s*(?:удал[её]нн?о|remote|hybrid|гибрид\w*|офис\w*|on-?site|full[- ]?time|part[- ]?time|"
+    r"релокаци\w+|relocation)\b",
+    re.I,
+)
+_TAIL_COMPANY_RX = re.compile(r"\b(?:at|в)\s", re.I)
+
+
+def _drop_format_tail(subject: str) -> str:
+    """Cuts "— Remote", "— Remote (Berlin)" at the end of a subject; "- Remote at Acme" is left alone.
+
+    No regex with nested repeats over the tail: such a regex was quadratic (34 s on 100 KB).
+    """
+    dashes = list(_SUBJECT_DASH_RX.finditer(subject))
+    if not dashes:
+        return subject
+    tail = subject[dashes[-1].end():]
+    if _WORK_FORMAT_RX.match(tail) and not _TAIL_COMPANY_RX.search(tail):
+        return subject[: dashes[-1].start()].rstrip()
+    return subject
 # in the text of a job site letter (hh.ru, LinkedIn): "Компания «Ромашка» приглашает…", "your application to Globex"
 _BODY_COMPANY_RXS = [
     re.compile(r"компани[яиюе]\s+[«\"](?P<c>[^»\"\n]{2,40})[»\"]", re.I),
@@ -114,6 +141,7 @@ _BODY_COMPANY_RXS = [
 
 OFFER, REJECTED, INTERVIEW, APPLIED, OTHER = "offer", "rejected", "interview", "applied", "other"
 DECLINED = "declined"  # declined by you — only in applications_manual.toml, never detected from letters
+PAUSED = "paused"  # on hold: the process is postponed, come back later — also manual only
 _OFFER_RX = re.compile(
     r"offer letter|job offer|pleased to (?:extend|offer)|extend (?:you )?an offer|оффер|предложение о работе", re.I)
 _REJECT_RX = re.compile(
@@ -143,8 +171,9 @@ _DISCLAIMER_RX = re.compile(
 )
 # start of quoted correspondence: everything below is old letters, not this one
 _QUOTE_START_RX = re.compile(
-    r"^\s*(?:On .{5,200}? wrote:|.{5,200}? (?:пишет|написал\w*):|-{2,}\s*Original Message\s*-{2,}|"
-    r"-{2,}\s*Forwarded message\s*-{2,}|From:\s.+\n(?:Sent|Date):|_{10,})\s*$",
+    # "[ \t]" and not "\s": with re.M "^\s*" swallowed all the following line breaks from every line (52 s on 50k "\n")
+    r"^[ \t]*(?:On .{5,200}? wrote:|.{5,200}? (?:пишет|написал\w*):|-{2,}[ \t]*Original Message[ \t]*-{2,}|"
+    r"-{2,}[ \t]*Forwarded message[ \t]*-{2,}|From:[ \t].+\n(?:Sent|Date):|_{10,})[ \t]*\r?$",
     re.I | re.M,
 )
 # a real invitation: a call link, Calendly, picking a slot, "invite"
@@ -168,7 +197,7 @@ _INTERVIEW_STRONG_RX = re.compile(f"{_INVITE_RX.pattern}|{_STAGE_RX.pattern}", r
 _APPLIED_RX = re.compile(
     r"thank(?:s| you) for (?:your )?(?:applying|application|interest)|"
     r"application (?:was |has been )?(?:received|submitted|sent)|we(?:'ve| have) received your application|"
-    r"your application (?:to|for|was sent|has been)|application confirmation|confirmation of (?:your )?application|application receipt|"
+    r"your application (?:to|for|at|was sent|has been)|application confirmation|confirmation of (?:your )?application|application receipt|"
     r"спасибо за (?:отклик|интерес)|ваш отклик|отклик (?:на вакансию|отправлен|получен)|резюме (?:получено|отправлено)",
     re.I,
 )
@@ -182,8 +211,18 @@ _IGNORE_SUBJECT_RX = re.compile(
 )
 
 
-_CONDITIONAL_RX = re.compile(r"\b(?:if|should|once|whether|если|в случае)\b", re.I)
+_CONDITIONAL_RX = re.compile(r"\b(?:if|should|once|whether|as soon as|если|в случае|как только)\b", re.I)
 _SENTENCE_END_RX = re.compile(r"([.!?\n])")
+_PARAGRAPH_RX = re.compile(r"\n[ \t\r]*\n")
+_RESCHEDULE_RX = re.compile(r"reschedul|перенес|перенос", re.I)
+
+
+def unwrap_lines(text: str) -> str:
+    """Single line breaks become a space, paragraphs (an empty line between them) stay.
+
+    No regex with "[ \\t]*" at the start: on a long line of spaces it was quadratic (16 s on 50 KB).
+    """
+    return "\n\n".join(p.replace("\r", "").replace("\n", " ") for p in _PARAGRAPH_RX.split(text))
 
 
 def _drop_sentences(text: str, *patterns) -> str:
@@ -214,8 +253,12 @@ def classify(subject: str, body: str) -> str:
     """
     # "won’t", "we’ve": the typographic apostrophe becomes a plain one, otherwise rules with ' do not fire
     subject, body = subject.replace("’", "'"), own_text(body).replace("’", "'")
+    # hard line breaks tear phrases apart ("decided not\nto move forward" read as an application): a single
+    # break is a space, an empty line between paragraphs stays a sentence boundary
+    body = unwrap_lines(body)
     plain = _drop_sentences(body, _CONDITIONAL_RX, _DISCLAIMER_RX)
-    rejected = bool(_REJECT_RX.search(subject) or _REJECT_RX.search(plain))
+    # "Reschedule Reason: I have unfortunately lost my voice…" is the reason for moving a meeting, not a rejection
+    rejected = bool(_REJECT_RX.search(subject) or _REJECT_RX.search(_drop_sentences(plain, _RESCHEDULE_RX)))
     # "Confirmation of Application Receipt": a process description may say "…to a much-anticipated offer letter" —
     # an offer from the text does not count if the subject is an application confirmation
     offer_in_body = _OFFER_RX.search(plain) and not _APPLIED_RX.search(subject)
@@ -282,6 +325,7 @@ def company_of(sender: str, subject: str, body: str) -> str:
     display, address = parseaddr(sender)
     domain = address.rpartition("@")[2].lower()
     via_service = bool(ATS_DOMAINS_RX.search(domain))
+    subject = _drop_format_tail(subject)
     candidates = [m.group("c") for rx in _SUBJECT_COMPANY_RXS if (m := rx.search(subject))]
     if via_service and not re.search(r"linkedin|calendly|google\.com|zoom\.us", domain):
         candidates.append(_display_company(display))
@@ -305,7 +349,7 @@ def company_of(sender: str, subject: str, body: str) -> str:
         if name.isupper() and len(name) > 4:  # «JOB OFFER AT ACME CORP»
             name = name.title()
         if (name and len(name) <= 40 and not _GENERIC_SENDER_RX.match(name) and not _ROLE_NAME_RX.search(name)
-                and name.lower() not in _own_names()):
+                and not _SENTENCE_NAME_RX.search(name) and name.lower() not in _own_names()):
             return aliases.get(company_key(name), name)
     return ""
 
@@ -481,6 +525,10 @@ class Event:
     subject: str
     sender: str
     thread: str
+    # an event from applications_manual.toml: (company of the block, date as in the file) — the web UI edits and
+    # deletes it by this address
+    manual: tuple[str, str] | None = None
+    title: str = ""  # position of an applications_manual.toml event (subject already has it before the note)
 
 
 @dataclass
@@ -570,6 +618,7 @@ def manual_events() -> list[tuple[str, Event]]:
             when = e["date"]
             if not isinstance(when, datetime):  # a date without time
                 when = datetime(when.year, when.month, when.day, 12)
+            raw = when.isoformat()  # before the time zone is applied — as in the file
             if when.tzinfo is None:  # time as in the chat — in this computer's time zone (or from the settings)
                 try:
                     when = when.replace(tzinfo=local_tz) if (local_tz := _local_tz()) else when.astimezone()
@@ -578,8 +627,11 @@ def manual_events() -> list[tuple[str, Event]]:
                 except (OSError, OverflowError, ValueError):
                     when = when.replace(tzinfo=datetime.now().astimezone().tzinfo)
             kind = e.get("kind", OTHER)
-            if kind not in (OFFER, REJECTED, INTERVIEW, APPLIED, OTHER, DECLINED):
+            if kind not in (OFFER, REJECTED, INTERVIEW, APPLIED, OTHER, DECLINED, PAUSED):
                 log.warning("%s: unknown kind %r in %s", entry["company"], kind, config.MANUAL_APPLICATIONS_FILE.name)
                 kind = OTHER
-            result.append((entry["company"], Event(when, kind, e.get("note", ""), entry.get("source", "manual"), "")))
+            # the position goes before the note: one company may have several vacancies
+            subject = " — ".join(p for p in (e.get("title", ""), e.get("note", "")) if p)
+            result.append((entry["company"], Event(when, kind, subject, entry.get("source", "manual"), "",
+                                                   (entry["company"], raw), e.get("title", ""))))
     return result

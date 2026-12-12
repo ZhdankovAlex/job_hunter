@@ -1,7 +1,7 @@
 """Parsing sources on saved page samples — no network."""
 from types import SimpleNamespace
 
-from conftest import FakeHttp, fixture_text
+from conftest import FakeHttp, RouteHttp, fixture_text
 
 from jobhunter import ats, filters, sites
 
@@ -148,3 +148,68 @@ def test_yango_follows_cursor_on_own_host_and_reads_vacancy_page():
     assert jobs["Backend Engineer"].location == "Almaty" and jobs["Backend Engineer"].remote is None
     assert "https://yango.com/career/vacancy/102" not in http.calls
     assert not any("internal.example" in u for u in http.calls)
+
+
+def test_hn_whoishiring_reads_top_level_comments_of_latest_thread():
+    """Ask HN: Who is hiring? through the Algolia API: the latest thread, top comments "Company | Role | Where | ..."."""
+    import json as _json
+    from datetime import UTC, datetime, timedelta
+    fresh = (datetime.now(UTC) - timedelta(days=6)).strftime("%Y-%m-%dT%H:%M:%SZ")  # the test does not age
+    stories = {"hits": [
+        {"objectID": "300", "title": "Ask HN: Who wants to be hired? (December 2026)", "created_at": "2026-12-01T16:00:00Z"},
+        {"objectID": "301", "title": "Ask HN: Who is hiring? (December 2026)", "created_at": fresh},
+        {"objectID": "200", "title": "Ask HN: Who is hiring? (October 2026)", "created_at": "2026-10-01T16:00:00Z"},
+    ]}
+    comments = {"hits": [
+        {"objectID": "11", "parent_id": 301, "created_at": "2026-12-02T10:00:00Z",
+         "comment_text": "Acme | Senior Backend Engineer (Python) | REMOTE (Europe) | Full-time | "
+                         "<a href=\"https:&#x2F;&#x2F;acme.example\">https:&#x2F;&#x2F;acme.example</a>"
+                         "<p>We build payments infrastructure with Python and PostgreSQL."},
+        {"objectID": "12", "parent_id": 11, "created_at": "2026-12-02T11:00:00Z",
+         "comment_text": "Is this open to contractors?"},  # a reply in the thread is not a vacancy
+        {"objectID": "13", "parent_id": 301, "created_at": "2026-12-02T12:00:00Z",
+         "comment_text": "Globex | Product Designer | ONSITE (NYC)<p>Figma all day."},  # not our role
+    ]}
+
+    def route(method, url, params):
+        if url.endswith("/search_by_date"):
+            return _json.dumps(stories)
+        if url.endswith("/search") and params.get("tags") == "comment,story_301":
+            return _json.dumps(comments)
+        return None
+
+    http = RouteHttp(route)
+    jobs = list(sites.hn_whoishiring(http))
+    assert [(j.company, j.title) for j in jobs] == [("Acme", "Senior Backend Engineer (Python)")]
+    job = jobs[0]
+    assert job.url == "https://news.ycombinator.com/item?id=11"
+    assert job.location == "REMOTE (Europe)" and job.remote is True and job.source == "hn"
+    assert "payments infrastructure" in job.description and job.posted is not None
+    # the old (October) thread is not read
+    assert not any("story_200" in str(c[2]) for c in http.calls)
+
+
+def test_talanto_reads_initial_jobs_skips_locked_and_unfit_titles():
+    job_url = "https://talanto.work/jobs/11111111-1111-4111-8111-111111111111"
+    http = FakeHttp({
+        sites.TALANTO_URL: fixture_text("talanto_list.html"),
+        job_url: fixture_text("talanto_job.html"),
+    })
+    jobs = list(sites.talanto(http))
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert (job.title, job.company) == ("Python Developer (FastAPI)", "Acme")
+    assert job.url == job_url
+    assert job.location == "Remote"
+    assert job.remote is True
+    assert job.salary == "up to 300000 RUB"
+    assert job.employment == "full"
+    assert job.posted.date().isoformat() == "2026-11-26"
+    # the text is behind the "$2e" reference to the stream chunk «2e:T<length in bytes>,…»
+    assert "Опыт от 4 лет." in job.description and "<li>" not in job.description
+    assert "short" not in job.description
+    assert "telegram.me/example_jobs/100" in job.description  # the original post goes into the text
+    # the locked job (hidden company) and the analyst are not opened
+    assert "https://talanto.work/jobs/22222222-2222-4222-8222-222222222222" not in http.calls
+    assert "https://talanto.work/jobs/33333333-3333-4333-8333-333333333333" not in http.calls
+    assert len(http.calls) == 2  # fewer than TALANTO_PAGE jobs on the page: no next page

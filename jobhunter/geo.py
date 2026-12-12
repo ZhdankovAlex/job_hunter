@@ -41,6 +41,8 @@ class Rules:
     # companies on regular ATS boards that get the bigtech rule (big trading firms and the like)
     bigtech_companies: set[str]
     referral_companies: set[str]
+    # ban list: vacancies of these companies are shown nowhere
+    banned_companies: set[str]
 
 
 def _build(s: settings.Settings) -> Rules:
@@ -55,6 +57,7 @@ def _build(s: settings.Settings) -> Rules:
         bigtech_hubs_rx=_names_rx(s.bigtech.relocation_hubs or ["-"]),
         bigtech_companies={company_key(n) for n in s.bigtech.companies},
         referral_companies={company_key(n) for n in s.referral_companies},
+        banned_companies={company_key(n) for n in s.banned_companies},
     )
 
 
@@ -68,6 +71,12 @@ def rules() -> Rules:
     if _rules is None or _rules[0] is not s:
         _rules = (s, _build(s))
     return _rules[1]
+
+
+def banned(company: str) -> bool:
+    """A company from `banned_companies` (or the same name with a tail: "Acme Property Management")."""
+    names, key = rules().banned_companies, company_key(company)
+    return key in names or any(len(n) >= 6 and key.startswith(n) for n in names)
 
 
 # "Georgia" is a country, not a US state

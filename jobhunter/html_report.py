@@ -16,15 +16,16 @@ TOKENS_CSS = (config.ROOT / "web" / "static" / "tokens.css").read_text(encoding=
 # same origin and reads it before rendering, and the storage event switches it together with the UI; a page opened from
 # disk (file:) follows the system. Goes into <head> of every page in reports/
 THEME_JS = (
-    "<script>(function(){if(location.protocol==='file:')return;var r=document.documentElement;"
-    "function a(t){if(t==='light'||t==='dark')r.dataset.theme=t;else delete r.dataset.theme;}"
+    "<script>(function(){var r=document.documentElement;"
+    "if(location.protocol==='file:'){r.dataset.theme='system';return;}"
+    "function a(t){if(t==='light'||t==='system')r.dataset.theme=t;else delete r.dataset.theme;}"
     "try{a(localStorage.getItem('theme'));}catch(e){}"
     "addEventListener('storage',function(e){if(e.key==='theme'||e.key===null)a(e.newValue);});})();</script>"
 )
 
 _CSS = TOKENS_CSS + """
 * { box-sizing: border-box; }
-body { margin: 0; padding: var(--sp-5) var(--sp-5) 60px; background: var(--bg); color: var(--fg);
+body { margin: 0; padding: var(--sp-5) var(--sp-5) calc(2 * var(--sp-6)); background: var(--bg); color: var(--fg);
        font: var(--fs-md)/var(--lh) var(--font-sans); }
 h1 { font-size: var(--fs-xl); margin: 0 0 var(--sp-2); } h2 { font-size: var(--fs-lg); margin: 0; display: inline; }
 .sub { color: var(--muted); margin-bottom: var(--sp-4); }
@@ -33,12 +34,12 @@ h1 { font-size: var(--fs-xl); margin: 0 0 var(--sp-2); } h2 { font-size: var(--f
 /* filters and search — the same pills and field as in the UI (web/static/app.css: .toggles, input) */
 .bar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: var(--sp-2) 0; display: flex; gap: var(--sp-1);
        flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); }
-.bar button { display: inline-flex; align-items: center; height: var(--ctl-h-sm); padding: 0 10px; border: 1px solid var(--line);
+.bar button { display: inline-flex; align-items: center; height: var(--ctl-h-sm); padding: 0 var(--sp-3); border: 1px solid var(--line);
               background: var(--chip); color: var(--fg); border-radius: var(--r-pill); cursor: pointer; font: inherit;
               font-size: var(--fs-sm); white-space: nowrap; }
 .bar button:hover { border-color: var(--accent); }
 .bar button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.bar input { flex: 1; min-width: 220px; height: var(--ctl-h); margin-left: var(--sp-1); padding: 0 10px; border: 1px solid var(--line);
+.bar input { flex: 1; min-width: 220px; height: var(--ctl-h); margin-left: var(--sp-1); padding: 0 var(--sp-3); border: 1px solid var(--line);
              border-radius: var(--r-md); background: var(--card); color: var(--fg); font: inherit; }
 .bar input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
 .count { color: var(--muted); white-space: nowrap; }
@@ -55,8 +56,8 @@ h1 { font-size: var(--fs-xl); margin: 0 0 var(--sp-2); } h2 { font-size: var(--f
 .main-wrap::-webkit-scrollbar { height: 0; width: 10px; } .main-wrap::-webkit-scrollbar-thumb { background: var(--line); border-radius: var(--r-sm); }
 .main-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .main-wrap td.small { min-width: 140px; max-width: 280px; }
-table { border-collapse: collapse; width: 100%; margin-top: 8px; }
-th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table { border-collapse: collapse; width: 100%; margin-top: var(--sp-2); }
+th, td { text-align: left; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); vertical-align: top; }
 th { cursor: pointer; user-select: none; white-space: nowrap; color: var(--muted); font-weight: var(--fw-medium); }
 th:hover { color: var(--fg); }
 tbody tr:hover { background: var(--row); }
@@ -64,17 +65,17 @@ td.n { font-variant-numeric: tabular-nums; font-weight: var(--fw-bold); text-ali
 th.n { text-align: right; }
 td.small, .small { color: var(--muted); font-size: var(--fs-sm); }
 a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
-.tag { display: inline-block; padding: 1px 7px; border-radius: var(--r-pill); background: var(--chip); font-size: var(--fs-xs);
-       margin-right: 4px; white-space: nowrap; }
+.tag { display: inline-block; padding: 1px var(--sp-2); border-radius: var(--r-pill); background: var(--chip); font-size: var(--fs-xs);
+       margin-right: var(--sp-1); white-space: nowrap; }
 .tag.ind { color: var(--accent); } .tag.new { background: var(--accent); color: var(--on-accent); }
 .tag.top { background: var(--warn-soft); color: var(--warn); }
 .ok { color: var(--ok); } .warn { color: var(--warn); }
-details { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 14px; }
+details { margin-top: var(--sp-5); border-top: 1px solid var(--line); padding-top: var(--sp-4); }
 .fit { position: relative; min-width: 74px; height: 20px; border-radius: var(--r-sm); background: var(--chip); overflow: hidden; }
 .fit i { position: absolute; inset: 0 auto 0 0; display: block; }
 .fit b { position: relative; display: block; text-align: center; line-height: 20px; font-size: var(--fs-sm); }
 summary { cursor: pointer; }
-.reach { margin-top: 4px; font-size: var(--fs-sm); }
+.reach { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 button.copy { border: 1px solid var(--line); background: var(--chip); color: var(--fg); cursor: pointer; font: inherit; }
 button.copy:hover { border-color: var(--accent); }
 /* a hover hint: data-tip="…" (like the tip component in web/static/app.css). The native title does not pop up
@@ -86,6 +87,186 @@ button.copy:hover { border-color: var(--accent); }
   white-space: normal; border-radius: var(--r-md); box-shadow: var(--sh-2); pointer-events: none; }
 """
 
+# The vacancies page (render): a header with filters, a narrow table and a preview of the selected vacancy on the right —
+# like the "Reports" screen of the redesign prototype. On top of the shared _CSS: its .bar / .main-wrap / .fit are not used here
+_JOBS_CSS = """
+html, body.jobs { height: 100%; }
+body.jobs { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.topbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--sp-5);
+       border-bottom: 1px solid var(--line); }
+.topbar h1 { margin: 0; font-size: var(--fs-xl); font-weight: var(--fw-bold); }
+.topbar .sp { flex: 1; }
+.topbar .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.topbar .ctl { height: var(--ctl-h); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-sm);
+            background: var(--card); color: var(--fg); font: inherit; font-size: var(--fs-sm); }
+.topbar input.ctl { min-width: 240px; background: var(--bg); }
+.topbar .ctl:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+.content { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-4) var(--sp-5) var(--sp-6); }
+.content > .warning, .content > .sub { margin-bottom: var(--sp-3); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) var(--sp-3) var(--pv-w, 460px); height: 100%; }
+/* the table | preview border: drag it with the mouse or ←/→ in focus, the preview width is in localStorage, a double click resets it */
+.gutter { position: relative; cursor: col-resize; touch-action: none; }
+.gutter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-50%);
+                 border-radius: var(--r-pill); background: transparent; }
+.gutter:hover::after, .gutter:focus-visible::after, .gutter.drag::after { background: var(--accent); }
+.gutter:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); min-height: 0; overflow: auto; }
+#jobs { margin: 0; font-size: var(--fs-sm); }
+#jobs th { position: sticky; top: 0; z-index: 1; background: var(--panel); font-size: var(--fs-xs); padding: var(--sp-2); }
+#jobs td { padding: var(--sp-2); vertical-align: middle; }
+#jobs td.n { font-weight: normal; color: var(--muted); white-space: nowrap; }
+#jobs td.role b { font-weight: var(--fw-medium); }
+#jobs td.warn { color: var(--warn); }
+#jobs tbody tr { cursor: pointer; }
+#jobs tbody tr.sel { background: var(--accent-soft); }
+.empty { padding: var(--sp-4); color: var(--muted); }
+.fitb { display: inline-block; min-width: 28px; text-align: center; padding: 1px var(--sp-1); border-radius: var(--r-xs);
+        background: var(--chip); color: var(--muted); font: var(--fw-bold) var(--fs-xs) var(--font-mono); }
+.fitb.hi { background: var(--ok-soft); color: var(--ok); } .fitb.mid { background: var(--warn-soft); color: var(--warn); }
+.tag.dot { margin: 0 0 0 var(--sp-1); }
+/* the preview */
+.pv { padding: var(--sp-3) var(--sp-4); }
+.pv-head { display: flex; align-items: center; gap: var(--sp-2); }
+.pv-head h2 { display: block; font-size: var(--fs-lg); font-weight: var(--fw-bold); }
+.pv-head h2 a { color: var(--fg); } .pv-head h2 a:hover { color: var(--accent); }
+.pv-marks { margin-top: var(--sp-2); color: var(--warn); font-size: var(--fs-sm); }
+.pv details.more { margin-top: var(--sp-4); }
+.pv details.more > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); }
+.pv details.more > .kv { margin-top: var(--sp-2); }
+.pv p { margin: var(--sp-1) 0 0; }
+.pv h3 { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+         font-weight: var(--fw-bold); margin: var(--sp-4) 0 var(--sp-2); }
+.pv-tags { margin-top: var(--sp-2); }
+.pv-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0 0; }
+.btn { display: inline-flex; align-items: center; height: var(--ctl-h); padding: 0 var(--sp-3); border: 1px solid var(--line);
+       border-radius: var(--r-sm); background: var(--card); color: var(--fg); font-size: var(--fs-sm); white-space: nowrap; }
+.btn:hover { border-color: var(--muted); text-decoration: none; }
+button.btn { font-family: inherit; cursor: pointer; }
+.btn:disabled { color: var(--muted); background: transparent; border-style: dashed; cursor: help; }  /* the reason is in the title */
+.btn:disabled:hover { border-color: var(--line); }
+.pill { display: inline-flex; align-items: center; gap: var(--sp-1); margin: 0 var(--sp-1) var(--sp-1) 0; padding: 1px var(--sp-2);
+        border-radius: var(--r-pill); background: var(--chip); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.why-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); font-size: var(--fs-sm); }
+.why-row > span:first-child { color: var(--muted); }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: 0; font-size: var(--fs-sm); }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.keys { margin-top: var(--sp-4); color: var(--muted); font-size: var(--fs-xs); }
+kbd { font: var(--fs-xs) var(--font-mono); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 0 var(--sp-1); }
+@media (max-width: 900px) {
+  body.jobs { overflow: auto; height: auto; } .content { overflow: visible; }
+  .split { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); height: auto; } .split > .panel { max-height: 70vh; }
+  .gutter { display: none; }
+}
+"""
+
+# Sorting by a header and "copy" are shared by the reports/ pages (vacancies, applications). Copying is delegated:
+# the buttons of the vacancy preview appear after the page has loaded
+_JS_TABLES = """
+document.querySelectorAll('table').forEach(table => {
+  table.querySelectorAll('th').forEach((th, i) => th.addEventListener('click', () => {
+    const body = table.tBodies[0], dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
+    th.dataset.dir = dir;
+    const key = tr => tr.children[i].dataset.sort ?? tr.children[i].textContent.trim().toLowerCase();
+    [...body.rows].sort((a, b) => {
+      const x = key(a), y = key(b), nx = parseFloat(x), ny = parseFloat(y);
+      const cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y), 'en');
+      return dir === 'asc' ? cmp : -cmp;
+    }).forEach(tr => body.appendChild(tr));
+  }));
+});
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button.copy');
+  if (!b) return;
+  const text = b.dataset.msg;
+  try { await navigator.clipboard.writeText(text); }
+  catch (err) {
+    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t);
+    t.select(); document.execCommand('copy'); t.remove();
+  }
+  const label = b.textContent; b.textContent = '✔ copied'; setTimeout(() => b.textContent = label, 1500);
+});
+"""
+
+# The vacancies page: a filter (text, mode, Fit), a row is selected by a click and ↑/↓, the preview comes from <template id="pv-N">
+_JOBS_JS = """
+const tbody = document.querySelector('#jobs tbody'), pv = document.getElementById('pv');
+const q = document.getElementById('q'), modeSel = document.getElementById('mode'), fitSel = document.getElementById('fit');
+const count = document.getElementById('count'), all = tbody ? [...tbody.rows] : [];
+let cur = null;
+const visible = () => [...(tbody ? tbody.rows : [])].filter(r => !r.hidden);
+function select(tr, scroll) {
+  if (cur) cur.classList.remove('sel');
+  cur = tr || null;
+  if (!cur) { pv.innerHTML = '<p class="empty">Nothing found</p>'; return; }
+  cur.classList.add('sel');
+  pv.replaceChildren(document.getElementById('pv-' + cur.dataset.i).content.cloneNode(true));
+  pv.scrollTop = 0;
+  if (scroll) cur.scrollIntoView({block: 'nearest'});
+}
+function apply() {
+  const s = q.value.trim().toLowerCase(), mode = modeSel.value, min = +fitSel.value;
+  let n = 0;
+  for (const r of all) {
+    const ok = (mode === 'all' || r.dataset[mode] === '1') && (!min || +r.dataset.fit >= min)
+      && (!s || r.dataset.q.includes(s));
+    r.hidden = !ok; if (ok) n++;
+  }
+  count.textContent = n + ' of ' + all.length;
+  if (!cur || cur.hidden) select(visible()[0], true);
+}
+[q, modeSel, fitSel].forEach(el => el.addEventListener('input', apply));
+if (tbody) tbody.addEventListener('click', e => {
+  const tr = e.target.closest('tr');
+  if (tr) select(tr, false);
+});
+document.addEventListener('keydown', e => {
+  if ((e.target.closest && e.target.closest('input, select, textarea')) || e.ctrlKey || e.metaKey || e.altKey) return;
+  const list = visible(), i = list.indexOf(cur);
+  if (e.key === 'ArrowDown') { e.preventDefault(); select(list[Math.min(i + 1, list.length - 1)], true); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); select(list[Math.max(i - 1, 0)], true); }
+  else if (e.key === 'Enter' && cur && cur.dataset.url) window.open(cur.dataset.url, '_blank', 'noopener');
+  else if (e.key === '/') { e.preventDefault(); q.focus(); }
+});
+// the preview width: the #gutter border is dragged with the mouse or ←/→; the table keeps at least TABLE_MIN
+const split = document.querySelector('.split'), gutter = document.getElementById('gutter');
+const PV_MIN = 320, TABLE_MIN = 360, PV_KEY = 'report-pv-w';
+let pvW = 0;
+function setPv(w) {
+  pvW = Math.round(Math.max(PV_MIN, Math.min(w, split.clientWidth - TABLE_MIN)));
+  split.style.setProperty('--pv-w', pvW + 'px');
+}
+function savePv() { try { localStorage.setItem(PV_KEY, String(pvW)); } catch (e) {} }
+if (gutter) {
+  try { const w = +localStorage.getItem(PV_KEY); if (w) setPv(w); } catch (e) {}
+  gutter.addEventListener('pointerdown', e => {
+    e.preventDefault(); gutter.setPointerCapture(e.pointerId);
+    gutter.classList.add('drag'); document.body.classList.add('resizing');
+  });
+  gutter.addEventListener('pointermove', e => {
+    if (gutter.classList.contains('drag')) setPv(split.getBoundingClientRect().right - e.clientX);
+  });
+  const end = () => {
+    if (!gutter.classList.contains('drag')) return;
+    gutter.classList.remove('drag'); document.body.classList.remove('resizing'); savePv();
+  };
+  gutter.addEventListener('pointerup', end); gutter.addEventListener('pointercancel', end);
+  gutter.addEventListener('dblclick', () => {
+    split.style.removeProperty('--pv-w'); pvW = 0;
+    try { localStorage.removeItem(PV_KEY); } catch (e) {}
+  });
+  gutter.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    setPv((pvW || document.getElementById('pv').offsetWidth) + (e.key === 'ArrowLeft' ? 40 : -40)); savePv();
+  });
+}
+apply();
+"""
+
+# The applications page (applications_report): "pill" filters, the #main table with a floating horizontal bar
 _JS = """
 const rows = [...document.querySelectorAll('#main tbody tr')];
 const search = document.getElementById('q'), count = document.getElementById('count');
@@ -105,27 +286,7 @@ document.querySelectorAll('.bar button').forEach(b => b.addEventListener('click'
   apply();
 }));
 search.addEventListener('input', apply);
-document.querySelectorAll('table').forEach(table => {
-  table.querySelectorAll('th').forEach((th, i) => th.addEventListener('click', () => {
-    const body = table.tBodies[0], dir = th.dataset.dir === 'asc' ? 'desc' : 'asc';
-    th.dataset.dir = dir;
-    const key = tr => tr.children[i].dataset.sort ?? tr.children[i].textContent.trim().toLowerCase();
-    [...body.rows].sort((a, b) => {
-      const x = key(a), y = key(b), nx = parseFloat(x), ny = parseFloat(y);
-      const cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y), 'en');
-      return dir === 'asc' ? cmp : -cmp;
-    }).forEach(tr => body.appendChild(tr));
-  }));
-});
-document.querySelectorAll('button.copy').forEach(b => b.addEventListener('click', async () => {
-  const text = b.dataset.msg;
-  try { await navigator.clipboard.writeText(text); }
-  catch (e) {
-    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t);
-    t.select(); document.execCommand('copy'); t.remove();
-  }
-  const label = b.textContent; b.textContent = '✔ copied'; setTimeout(() => b.textContent = label, 1500);
-}));
+""" + _JS_TABLES + """
 // floating horizontal bar: the table's native bar is often below the edge of the screen
 (function () {
   const wrap = document.querySelector('.main-wrap');
@@ -182,47 +343,49 @@ def _linkify(text: str) -> str:
 WEB_URL = "http://127.0.0.1:8765"  # web UI (python -m web): builds a CV on a button click
 
 
-def _cv_link(job, day: date) -> str:
-    """The "📄 CV" and "1 page" buttons: the "CV" page of the web UI builds a CV for this vacancy.
+_CLOSED_APP_RX = re.compile(r"^🔴|^🟠|reject|declin|ignor", re.I)  # the application is closed: a rejection, ignored, declined by you
 
-    The link is absolute — it works from a report opened as a file too, if python -m web is running.
-    If a CV was already built automatically (cvgen.auto_build), a link to it is next to them.
+
+def _applied_already(job) -> str:
+    """The application to the company is still in progress (waiting, stages, on hold, offer) — why "Applied" isn't needed; '' — no.
+
+    By the company: the correspondence status (📬, app_status). Closed applications (a rejection, ignored,
+    declined by you) don't stop you from applying again.
+    """
+    app = getattr(job, "app_status", "") or ""
+    return app if app and not _CLOSED_APP_RX.search(app) else ""
+
+
+def _actions(job) -> str:
+    """Under the preview — one "Applied" button: record an application (the vacancy opens with a click on the title or Enter).
+
+    The web UI link is absolute — it works from a report opened as a file too, if python -m web is running.
+    If the company already has an application in progress, the button is inactive and the reason is in the hint.
     """
     link = _link(job)
     if not link:
-        return ""
-    query = f"url={quote(link, safe='')}&date={day.isoformat()}&auto=1"
-    out = (f' <a class="tag cv" href="{WEB_URL}/cv?{_e(query)}" target="_blank" '
-           f'title="Build a CV for this vacancy (needs python -m web running)">📄 CV</a>'
-           f'<a class="tag cv" href="{WEB_URL}/cv?{_e(query)}&amp;one_page=1" target="_blank" '
-           f'title="One-page CV">1 page</a>')
-    if getattr(job, "cv_file", ""):
-        out += f'<a class="tag" href="../{_e(job.cv_file)}" target="_blank" title="built automatically">📄 ready</a>'
-    out += (f'<a class="tag cv" href="{WEB_URL}/cover?{_e(query)}" target="_blank" '
-            f'title="Cover letter for this vacancy (style — on the page)">✉️</a>')
-    out += (f'<a class="tag cv" href="{WEB_URL}/prep?url={quote(link, safe="")}&amp;date={day.isoformat()}" '
-            f'target="_blank" title="Interview prep: what to say, stories, questions">🎤</a>')
+        contact = getattr(job, "contact", "")
+        return f'<p class="small">Contact: {_e(contact)}</p>' if contact else ""
+    if why := _applied_already(job):
+        return ('<div class="pv-actions"><button class="btn" type="button" disabled title="'
+                + _e(f"Already applied to this company — {why}. Another vacancy of the company can be recorded on the Applications page")
+                + '">Applied</button></div>')
     applied = f"company={quote(job.company or '', safe='')}&title={quote(job.title or '', safe='')}&url={quote(link, safe='')}"
-    out += (f'<a class="tag cv" href="{WEB_URL}/applications?{_e(applied)}" target="_blank" '
-            f'title="Record the application in applications_manual.toml (form on the Applications page)">✅ applied</a>')
-    return out
+    return ('<div class="pv-actions"><a class="btn" href="' + _e(f"{WEB_URL}/applications?{applied}")
+            + '" target="_blank" rel="noopener" title="Record the application in applications_manual.toml '
+            '(form on the Applications page)">Applied</a></div>')
 
 
 def _outreach_html(job) -> str:
-    """A line under a top vacancy: LinkedIn people search and a "copy draft" button.
+    """A line in the preview: a LinkedIn search for the company's recruiter and the author of the Telegram post, if any.
 
-    The script does not visit LinkedIn — the user opens the links and sends the message.
+    The script does not visit LinkedIn — the user opens the link.
     """
-    links = [(label, url) for label, url in outreach.search_links(job.company)]
+    links = [(label, url) for label, url in outreach.search_links(job.company) if label == "recruiter"]
     if outreach.telegram_contact(job):
         links.insert(0, ("author in Telegram", outreach.telegram_contact(job)))
     parts = [f'<a href="{_e(url)}" target="_blank" rel="noopener">🔎 {_e(label)}</a>' for label, url in links]
-    msg = outreach.draft(job)
-    parts.append(f'<button class="tag copy" data-msg="{_e(msg)}" title="{_e(msg)}">✉️ to a recruiter</button>')
-    ref = outreach.referral_draft(job)
-    parts.append(f'<button class="tag copy" data-msg="{_e(ref)}" title="Referral request to a company engineer: '
-                 f'{_e(ref)}">🤝 referral</button>')
-    return f'<div class="reach">{" · ".join(parts)}</div>'
+    return f'<div class="reach">{" · ".join(parts)}</div>' if parts else ""
 
 
 def _contacts_html(job) -> str:
@@ -252,23 +415,82 @@ def _industry_tags(job) -> str:
                    for ind in (getattr(job, "industries", None) or []) if ind != "other")
 
 
-def _missing(job) -> str:
-    """What is missing: key skills, then nice-to-have."""
-    core = ", ".join(getattr(job, "cv_core_missing", []))
-    nice = ", ".join(getattr(job, "cv_nice_missing", []))
-    return "; ".join(filter(None, [core, f"nice-to-have: {nice}" if nice else ""])) or "—"
+FIT_HI, FIT_MID = 80, 60  # the Fit badge: green from 80 (= gamification.LEAD_FIT, strong ones), yellow from 60
 
 
-def _fit_cell(job) -> str:
-    """Fit % as a bar: green from 85, light green from 70, yellow from 50, red below."""
+def _fit_badge(job) -> str:
+    """Fit % as a badge: green from FIT_HI, yellow from FIT_MID; the CV wasn't compared — "—"."""
     fit = getattr(job, "cv_fit", -1)
     if fit < 0:
-        return '<td data-sort="-1" class="small">—</td>'
-    color = ("rgba(34,197,94,.55)" if fit >= 85 else "rgba(134,239,172,.6)" if fit >= 70
-             else "rgba(250,204,21,.55)" if fit >= 50 else "rgba(248,113,113,.5)")
-    tip = cv_match.skills_line(job)
-    return (f'<td data-sort="{fit}" title="{_e(tip)}"><div class="fit"><i style="width:{fit}%;background:{color}"></i>'
-            f"<b>{fit}%</b></div></td>")
+        return '<span class="fitb">—</span>'
+    cls = " hi" if fit >= FIT_HI else " mid" if fit >= FIT_MID else ""
+    return f'<span class="fitb{cls}">{fit}</span>'
+
+
+def _when(job, day: date) -> tuple[str, str]:
+    """The "Date" column: (sort key, "today" / "yesterday" / "N d."); no date — to the end.
+
+    The key is a day number (toordinal), not an ISO string: the sort in _JS_TABLES compares parseFloat, and it
+    takes only the year from "2026-12-03".
+    """
+    if not job.posted:
+        return "0", "—"
+    days = (day - job.posted.date()).days
+    text = "today" if days <= 0 else "yesterday" if days == 1 else f"{days} d."
+    return str(job.posted.date().toordinal()), text
+
+
+_LIST_MIN = 5  # a location part with this many comma-separated items or more is a list of countries, not "city, country"
+_WORLDWIDE_MIN = 50
+_REMOTE_SUFFIX_RX = re.compile(r"\s*\((remote|hybrid|on-?site)\)\s*$", re.I)
+
+
+def short_location(loc: str) -> str:
+    """A short location for the table: long lists of countries — "Worldwide" or "N countries".
+
+    The location parts are separated by ";". A list of _WORLDWIDE_MIN or more countries — "Worldwide", fewer — "N countries";
+    the "(remote)" tail is kept. If there is a remote part next to it, the list is dropped: it only spells it out.
+    The full location stays in the hint and in the preview's "Details".
+    """
+    parts = [p.strip() for p in (loc or "").split(";") if p.strip()]
+    if not parts:
+        return "Remote"
+    plain, lists = [], []
+    for p in parts:
+        m = _REMOTE_SUFFIX_RX.search(p)
+        body, suffix = (p[:m.start()], f" ({m.group(1)})") if m else (p, "")
+        n = len([x for x in body.split(",") if x.strip()])
+        if n < _LIST_MIN:
+            plain.append(p)
+        else:
+            lists.append(("Worldwide" if n >= _WORLDWIDE_MIN else plural(n, "country", "countries")) + suffix)
+    if any("remote" in p.lower() for p in plain):
+        lists = []
+    return "; ".join(dict.fromkeys([*plain, *lists]))
+
+
+def _pills(names, cls: str = "") -> str:
+    return "".join(f'<span class="pill{" " + cls if cls else ""}">{_e(n)}</span>' for n in names)
+
+
+def _why_fit(job) -> str:
+    """"Why this Fit": matched and missing skills (cv_match: key and nice-to-have), caveats, the CV."""
+    have = [*getattr(job, "cv_core_have", []), *getattr(job, "cv_nice_have", [])]
+    core_missing, nice_missing = getattr(job, "cv_core_missing", []), getattr(job, "cv_nice_missing", [])
+    if not have and not core_missing and not nice_missing and not getattr(job, "cv_missing", None):
+        return '<p class="small muted">The CV was not compared with the vacancy (no vacancy text).</p>'
+    rows = [("Matched", _pills(have, "ok") or "—")]
+    rows.append(("Not in the CV", _pills(core_missing, "warn") or "—"))
+    if nice_missing:
+        rows.append(("Nice to have", _pills(nice_missing)))
+    notes = [*(getattr(job, "cv_mismatch", None) or []), *(getattr(job, "cv_partial", None) or [])]
+    if notes:
+        rows.append(("Caveats", f'<span>{_e("; ".join(notes))}</span>'))
+    if getattr(job, "cv_full", False):
+        rows.append(("", '<span class="ok">full match with the CV</span>'))
+    if getattr(job, "cv_pick", ""):
+        rows.append(("CV", f"<span>{_e(job.cv_pick)}</span>"))
+    return "".join(f'<div class="why-row"><span>{_e(label)}</span><span>{value}</span></div>' for label, value in rows)
 
 
 def _table(headers: list[str], rows: list[str], table_id: str = "", num: tuple[int, ...] = ()) -> str:
@@ -289,49 +511,95 @@ def _applications_html(stats: dict) -> str:
     parts += [
         '<div class="sub"><b>📬 Applications:</b> '
         f"🟢 in stages {c.get('active', 0) + c.get('offer', 0)} · 🟡 waiting for an answer {c.get('waiting', 0)} · "
-        f"🟠 declined by you {c.get('declined', 0)} · 🔴 rejected {c.get('rejected', 0)} — "
+        f"⏸️ on hold {c.get('paused', 0)} · 🟠 declined by you {c.get('declined', 0)} · 🔴 rejected {c.get('rejected', 0)} — "
         '<a href="applications.html">all applications</a></div>'
     ]
     return "".join(parts)
 
 
-def _main_row(j, day: date, is_top: bool) -> str:
-    """A row of the main table; data-* are for the filter buttons above the table."""
+_APP_MARKS = ("📬", "ℹ️", "↓")  # the application and its status, the company is already in the applications table, rejected before
+
+
+def _marks_text(j) -> str:
+    """The vacancy's marks for the table search — all except what is visible anyway (🆕, the range 💰, the CV 🧩)."""
+    marks = "; ".join(j.marks) if hasattr(j, "channel") else report._marks(j)
+    return "; ".join(m for m in marks.split("; ") if m and m != "🆕" and not m.startswith(("💰", "🧩")))
+
+
+def _app_marks(j) -> str:
+    """The marks for the preview — only about applications: applied, rejected, stages in progress. No penalties or caveats."""
+    return "; ".join(m for m in _marks_text(j).split("; ") if m.startswith(_APP_MARKS))
+
+
+def _main_row(j, day: date, is_top: bool, idx: int = 0) -> str:
+    """A table row: Fit, role, company, format, date. The rest is in the preview (_preview, the same idx).
+
+    data-* are for the filters in the header (the "Show" select, the Fit threshold), data-q is the search text,
+    data-url — Enter opens the vacancy.
+    """
     status = report._status(j)
     is_new = j.is_new_today and not report._blocked(j)
-    marks = "; ".join(j.marks) if hasattr(j, "channel") else report._marks(j)
-    marks = "; ".join(m for m in marks.split("; ") if m and m != "🆕" and not m.startswith(("💰", "🧩")))
-    fit = cv_match.summary(j)
-    fit_class = "ok" if j.cv_full else ""
-    low_pay = salary.below_min(j)
-    pay_attr = ' class="warn" title="the range in the vacancy is below the [salary] min_monthly_eur threshold"' if low_pay else ""
+    sort_when, when = _when(j, day)
+    loc = j.location or "Remote"
+    short_loc = short_location(loc)
+    loc_attr = f' title="{_e(loc)}"' if short_loc != loc else ""
+    new_tag = '<span class="tag new dot">new</span>' if is_new else ""
+    score = getattr(j, "score", 0)  # company priority from companies.txt
+    search = " ".join([
+        j.title, j.company, j.location or "Remote", status, j.salary_note or "", report._source(j),
+        industry.labels_text(getattr(j, "industries", None) or []), cv_match.summary(j), _marks_text(j),
+    ]).lower()
+    return (
+        f'<tr data-i="{idx}" data-new="{int(is_new)}" data-top="{int(is_top)}" data-ok="{int(status.startswith("✅"))}" '
+        f'data-check="{int(status.startswith("❓"))}" data-reloc="{int(status.startswith("🌍"))}" '
+        f'data-full="{int(bool(j.cv_full))}" data-prio="{int(score > 0)}" data-fit="{j.cv_fit}" '
+        f'data-pay="{int(salary.meets_min(j))}" '
+        f'data-url="{_e(_link(j))}" data-q="{_e(search)}">'
+        f'<td data-sort="{j.cv_fit}">{_fit_badge(j)}</td>'
+        f'<td class="role"><b>{_e(j.title)}</b>{new_tag}</td>'
+        f"<td>{_e(j.company)}</td>"
+        f'<td class="small"{loc_attr}>{_e(short_loc)}</td>'
+        f'<td class="n" data-sort="{sort_when}">{_e(when)}</td></tr>'
+    )
+
+
+def _preview(j, day: date, is_top: bool) -> str:
+    """The vacancy preview on the right: a title link, applying, "why this Fit", details — collapsed."""
+    status = report._status(j)
+    is_new = j.is_new_today and not report._blocked(j)
+    loc = j.location or "Remote"
+    meta = " · ".join(filter(None, [j.company, short_location(loc), j.salary_note, _date(j)]))
     tags = ('<span class="tag new">new</span>' if is_new else "") + ('<span class="tag top">top</span>' if is_top else "")
     score = getattr(j, "score", 0)  # company priority from companies.txt
-    roots = f' <span class="tag" title="company priority (companies.txt)">{"★" * score}</span>' if score else ""
-    roots += _industry_tags(j)
-    status_class = "ok" if status.startswith("✅") else "warn"
-    contact = f' <span class="small">{_e(j.contact)}</span>' if getattr(j, "contact", "") and not j.url else ""
+    tags += f'<span class="tag" title="company priority (companies.txt)">{"★" * score}</span>' if score else ""
+    tags += _industry_tags(j)
+    marks = _app_marks(j)
+    link = _link(j)
+    title = (f'<a href="{_e(link)}" target="_blank" rel="noopener" title="Open the vacancy (Enter)">{_e(j.title)}</a>'
+             if link else _e(j.title))
+    pay = _e(j.salary_note or "—") + (' <span class="warn">below the threshold</span>' if salary.below_min(j) else "")
+    geo = f'<span class="{"ok" if status.startswith("✅") else "warn"}">{_e(status)}</span>'
+    if short_location(loc) != loc:
+        geo += f'<div class="small muted">{_e(loc)}</div>'
+    details = [
+        ("Geo", geo),
+        ("Salary", pay + _levels(j)),
+        ("Grade", _e(salary.GRADE_NAMES.get(j.grade, "—"))),
+        ("Source", _e(report._source(j))),
+        ("Score", str(j.relevance)),
+    ]
     return (
-        f'<tr data-new="{int(is_new)}" data-top="{int(is_top)}" data-ok="{int(status.startswith("✅"))}" '
-        f'data-check="{int(status.startswith("❓"))}" data-reloc="{int(status.startswith("🌍"))}" '
-        f'data-fit="{int(bool(j.cv_full))}" data-prio="{int(score > 0)}" data-fit80="{int(j.cv_fit >= 80)}" '
-        f'data-pay="{int(salary.meets_min(j))}">'
-        f'<td data-sort="{j.tier}">{_e(tiers.NAMES[j.tier])}</td>'
-        f'<td class="n">{j.relevance}</td>'
-        f"{_fit_cell(j)}"
-        f'<td data-sort="{"jmsl".find(j.grade[:1]) if j.grade else 9}">{_e(salary.GRADE_NAMES.get(j.grade, "—"))}</td>'
-        f"<td>{_e(j.company)}{roots}</td>"
-        f'<td>{tags}<a href="{_e(_link(j))}" target="_blank" rel="noopener">{_e(j.title)}</a>{contact}'
-        f'{_cv_link(j, day)}{_contacts_html(j)}{_outreach_html(j) if is_top else ""}</td>'
-        f"<td>{_e(j.location or 'Remote')}</td>"
-        f'<td class="{status_class}">{_e(status)}</td>'
-        f"<td{pay_attr}>"
-        f"{_e(j.salary_note)}{_levels(j)}</td>"
-        f"<td>{_e(_date(j))}</td>"
-        f'<td class="small">{_e(report._source(j))}</td>'
-        f'<td class="small {fit_class}">{_e(fit)}</td>'
-        f'<td class="small">{_e(_missing(j))}</td>'
-        f'<td class="small">{_linkify(_e(marks))}</td></tr>'
+        f'<div class="pv-head">{_fit_badge(j)}<h2>{title}</h2></div>'
+        f'<p class="small">{_e(meta)}</p>'
+        + (f'<div class="pv-tags">{tags}</div>' if tags.strip() else "")
+        + (f'<p class="pv-marks">{_linkify(_e(marks))}</p>' if marks else "")
+        + _actions(j) + _contacts_html(j) + _outreach_html(j)
+        + "<h3>Why this Fit</h3>" + _why_fit(j)
+        + '<details class="more"><summary>Details</summary><dl class="kv">'
+        + "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in details if value)
+        + "</dl></details>"
+        + '<p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> — through the list · '
+          "<kbd>Enter</kbd> — open the vacancy · <kbd>/</kbd> — filter</p>"
     )
 
 
@@ -381,27 +649,29 @@ def _skill_gaps_html(main: list, tg: list) -> list[str]:
             _table(["Skill", "Key (not in the CV)", "Nice-to-have"], gap_rows, num=(1, 2)), "</details>"]
 
 
-def _filter_bar(rows: list[str], top: int) -> list[str]:
-    """Filter buttons above the table: the number in brackets is how many rows have that mark (data-*)."""
+def _filters(rows: list[str], top: int) -> list[str]:
+    """Header filters: the search field, the "Show" select (modes by the rows' data-*, the number is how many rows there are)
+    and the Fit threshold. Fit ≥ 80 is in the second select, so it isn't in "Show"."""
     n = {key: sum(f'data-{key}="1"' in r for r in rows) for key in
-         ("new", "ok", "check", "reloc", "fit", "prio", "fit80", "pay")}
+         ("new", "ok", "check", "reloc", "full", "prio", "pay")}
+    fit = {m: sum(int(f) >= m for f in re.findall(r'data-fit="(-?\d+)"', "".join(rows))) for m in (FIT_HI, FIT_MID)}
     pay_min = salary.min_monthly()
+    modes = [("all", f"All ({len(rows)})"), ("new", f"New ({n['new']})"), ("top", f"Top ({top})")]
+    if n["prio"]:
+        modes.append(("prio", f"Priority companies ({n['prio']})"))
+    modes += [("ok", f"Confirmed ({n['ok']})"), ("full", f"Full match ({n['full']})")]
+    if pay_min:
+        modes.append(("pay", f"Range ≥ {pay_min / 1000:g}k ({n['pay']})"))
+    modes += [("reloc", f"Relocation ({n['reloc']})"), ("check", f"Check ({n['check']})")]
     return [
-        '<div class="bar">',
-        f'<button data-mode="all" class="on">All ({len(rows)})</button>',
-        f'<button data-mode="new">🆕 New ({n["new"]})</button>',
-        f'<button data-mode="top">⭐ Top ({top})</button>',
-        (f'<button data-mode="prio" title="companies with priority 1–3 in companies.txt">★ Priority ({n["prio"]})</button>'
-         if n["prio"] else ""),
-        f'<button data-mode="ok">✅ Confirmed ({n["ok"]})</button>',
-        f'<button data-mode="fit80">Fit ≥ 80% ({n["fit80"]})</button>',
-        f'<button data-mode="fit">✔ Full match ({n["fit"]})</button>',
-        (f'<button data-mode="pay" title="Only vacancies whose text states a range with an upper bound of at least {pay_min} '
-         f'EUR/month; the base estimate and levels.fyi do not count">💶 Range ≥ {pay_min / 1000:g}k ({n["pay"]})</button>' if pay_min else ""),
-        f'<button data-mode="reloc">🌍 Relocation ({n["reloc"]})</button>',
-        f'<button data-mode="check">❓ Check ({n["check"]})</button>',
-        '<input id="q" type="search" placeholder="Search: company, role, skill, location…">',
-        '<span class="count" id="count"></span></div>',
+        '<input id="q" class="ctl" type="search" placeholder="Filter: role, company, stack…" aria-label="Filter vacancies">',
+        '<select id="mode" class="ctl" aria-label="Which vacancies to show" title="Range — only one stated in the vacancy '
+        'text; priority companies — the mark in companies.txt">',
+        *(f'<option value="{m}">{_e(label)}</option>' for m, label in modes), "</select>",
+        '<select id="fit" class="ctl" aria-label="Minimum Fit"><option value="0">Fit: all</option>',
+        f'<option value="{FIT_HI}">Fit ≥ {FIT_HI} ({fit[FIT_HI]})</option>',
+        f'<option value="{FIT_MID}">Fit ≥ {FIT_MID} ({fit[FIT_MID]})</option></select>',
+        '<span class="count small" id="count"></span>',
     ]
 
 
@@ -418,26 +688,34 @@ def render(day: date, jobs: list, stats: dict, tg_jobs: list | None = None) -> s
     refused_tg, tg = report._partition([j for j in tg_jobs if _listed(j)], report._was_rejected)
     refused += refused_tg
     top_ids = {id(j) for j, _ in report.pick_review(main, tg)}
-    rows = [_main_row(j, day, id(j) in top_ids) for j in sorted([*main, *tg], key=tiers.sort_key)]
+    listed = sorted([*main, *tg], key=tiers.sort_key)
+    flags = [id(j) in top_ids for j in listed]
+    rows = [_main_row(j, day, top, i) for i, (j, top) in enumerate(zip(listed, flags, strict=True))]
+    # the preview of each row is ready markup in a <template>: the page works opened from disk too, no requests
+    previews = [f'<template id="pv-{i}">{_preview(j, day, top)}</template>'
+                for i, (j, top) in enumerate(zip(listed, flags, strict=True))]
     rejected = [j for j in stats.get("rejected", []) if not report._was_rejected(j)]
     refused_rows, rejected_rows, staffing_rows = _refused_rows(refused), _rejected_rows(rejected), _staffing_rows(staffing)
 
     def count(key: str) -> int:
         return sum(f'data-{key}="1"' in r for r in rows)
 
+    summary = " · ".join([plural(len(rows), "vacancy", "vacancies"), f"new {count('new')}", f"in the top {len(top_ids)}"])
+    head = "".join(f"<th>{h}</th>" for h in ("Fit", "Role", "Company", "Format")) + '<th class="n">Date</th>'
+    table = (f'<table id="jobs"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>' if rows
+             else '<p class="empty">No vacancies in the report.</p>')
     parts = [
         "<!doctype html>", '<html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>Vacancies {day.isoformat()}</title>{THEME_JS}<style>{_CSS}</style></head><body>",
-        f"<h1>Vacancies for {day.isoformat()}</h1>",
-        f'<div class="sub">Total {len(rows)} · new {count("new")} · in the top {len(top_ids)} · '
-        f"✅ {count('ok')} · 🌍 {count('reloc')} · ❓ {count('check')} · rejected before {len(refused)} · "
-        f"rejected by filters {len(rejected)}</div>",
-        _applications_html(stats),
-        *_filter_bar(rows, len(top_ids)),
-        _table(["Category", "Score", "Fit %", "Grade", "Company", "Vacancy", "Location", "Status", "Salary, EUR/month", "Date", "Source",
-                "Match with the CV", "Missing", "Marks"],
-               rows, "main", num=(1,)),
+        f"<title>Vacancies {day.isoformat()}</title>{THEME_JS}<style>{_CSS}{_JOBS_CSS}</style></head><body class=\"jobs\">",
+        f'<header class="topbar"><h1>Report for {short(day)}</h1><span class="muted small">{_e(summary)}</span>'
+        '<span class="sp"></span><div class="filters">', *_filters(rows, len(top_ids)), "</div></header>",
+        '<div class="content">', _applications_html(stats),
+        f'<div class="split"><div class="panel">{table}</div>'
+        '<div class="gutter" id="gutter" role="separator" aria-orientation="vertical" tabindex="0" '
+        'title="Drag to change the preview width; double click — reset"></div>'
+        '<aside class="panel pv" id="pv" aria-live="polite"></aside></div>',
+        *previews,
     ]
     if refused_rows:
         parts += [f"<details><summary><h2>Rejected before — {len(refused_rows)}</h2></summary>",
@@ -450,5 +728,5 @@ def render(day: date, jobs: list, stats: dict, tg_jobs: list | None = None) -> s
     if staffing_rows:
         parts += [f"<details><summary><h2>Staffing / outsourcing — {len(staffing_rows)}</h2></summary>",
                   _table(["Company", "Vacancy", "Location", "Reason"], staffing_rows), "</details>"]
-    parts += [f"<script>{_JS}</script></body></html>"]
+    parts += [f"</div><script>{_JS_TABLES}{_JOBS_JS}</script></body></html>"]
     return "\n".join(parts)

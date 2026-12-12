@@ -39,21 +39,54 @@ flowchart LR
     subgraph Sources[Sources]
         FH[freehire.me API]
         ATS[ATS boards<br/>Greenhouse, Lever, Ashby, …]
-        AGG[Aggregators and job boards]
-        CP[Career pages]
+        AGG[Aggregators, job boards,<br/>career pages]
         TG[Telegram t.me/s, optional]
     end
     Gmail[(Gmail, read-only)]
+    GCal[(Google Calendar)]
+    Manual[(applications_manual.toml<br/>manual events)]
+    Base[(cv/base.toml)]
+    Conf[(settings.toml, profile.toml,<br/>companies.txt, ats_mapping.json)]
+
+    Gmail --> Apps[applications.py]
+    Manual --> Apps
+    Apps --> Mail[state/mail_cache.json]
+    Apps --> AppPages[reports/applications.html<br/>reports/progress.html]
 
     Sources -->|robots.txt,<br/>1 request/s per site| Main[main.py]
-    Gmail --> Apps[applications.py]
-    Apps -->|state/mail_cache.json| Main
-    Main --> Reports[reports/*.html, .md<br/>state/jobs/*.json]
+    Conf --> Main
+    Mail -->|application statuses| Main
+    Manual --> Main
+    Main --> Reports[reports/jobs_*.html, .md<br/>state/jobs/date.json]
+
     Main <-->|progress.json<br/>progress_control.json| Web[web UI]
     Reports --> Web
-    Web -->|on a button| Gen[CV / cover letter / interview prep]
-    Base[(cv/base.toml)] --> Gen
+    AppPages --> Web
+    GCal <-->|state/gcal_events.json| Web
+    Web -->|＋ Event, Sent| Manual
+    Web -->|on a button| Gen[CV, cover letter,<br/>interview prep, package]
+    Base --> Gen
+    Reports --> Gen
+    Gen --> Out[cv_out/]
 ```
+
+How to read it:
+
+- **Vacancies.** `main.py` goes through the sources, drops what does not fit, computes score and Fit % and writes the
+  day's report: `reports/jobs_<date>.html` and `.md`, the copy `reports/latest.html` and the vacancies with their
+  text in `state/jobs/<date>.json` (the latest also in `state/jobs_latest.json`). "Reports", "Companies",
+  "Package", "CV vs market", "Today" and vacancy lookup by link are built from this archive.
+- **Applications.** `applications.py` reads new letters into `state/mail_cache.json`, combines them with the events
+  of `applications_manual.toml` and builds two pages: `reports/applications.html` (table and kanban) and
+  `reports/progress.html` (rank, badges and search analytics). `main.py` reads the same letters and events to mark
+  in the report where you have already applied.
+- **Feedback from the UI.** The "＋ Event" form, "Applied" in the report and "✓ Sent" in "Package" add an event to
+  `applications_manual.toml`, and the server rebuilds "Applications" and "Progress" from the mail cache at once,
+  without going to Gmail.
+- **Calendar.** The server reads your main Google Calendar (a copy in `state/gcal_events.json`) and creates an
+  event only when you press "Create in calendar".
+- **Documents.** CV, cover letter, interview prep and the application package are built on a button from
+  `cv/base.toml` and the vacancy text, and saved to `cv_out/`.
 
 **Why mail first, then vacancies.** The vacancy report marks where you have already applied, and those statuses
 come from fresh letters. So `applications.py` always runs first, and the web UI runs them in the same order.
@@ -69,30 +102,37 @@ More: [pipeline.md](pipeline.md) · [configuration.md](configuration.md) · [doc
 | Where | What |
 |---|---|
 | `main.py` | Collecting vacancies: 11 stages from the company list to the reports; `run()` calls the stage functions in turn, the shared state is a `RunContext` |
-| `applications.py` | Mail: new letters → application statuses → the applications page |
+| `applications.py` | Mail: new letters → application statuses → the applications and progress pages |
 | `cvgen.py` | The CV generator from the command line (the generator itself is `jobhunter/cvgen.py`) |
 | `jobhunter/` | The main code, one module per task (see below) |
 | `web/` | Web UI: a FastAPI server (`app.py` — pages and API, `models.py` — Pydantic models, `runner.py` — starting runs, `cache.py` — page cache), templates, CSS and JS |
 | `cv/base.toml` | **All facts about you**: CVs, cover letters and interview prep are built from it |
-| `settings.toml`, `profile.toml` | Run settings (`settings.toml` is checked by the `jobhunter/settings.py` model on the first `settings.get()`) and skills with weights; edits from the UI go to `profile_overrides.json` |
+| `settings.toml`, `profile.toml` | Run settings (`settings.toml` is checked by the `jobhunter/settings.py` model on the first `settings.get()`; editable from the "Search" page) and skills with weights; skill edits go to `profile_overrides.json` |
 | `ats_mapping.json`, `companies.txt` | The company list and where their vacancies are — data, not code |
 | `state/`, `reports/`, `cv_out/` | State between runs, reports, built CVs and letters (not in git) |
 | `tests/` | Tests without network and personal files (see [testing.md](testing.md)) |
 
 Modules in `jobhunter/` by purpose:
 
-- **Basics:** `http` (requests to sites with limits), `models` (vacancy and company), `config`, `keys`
-  (normalised URLs and company names), `progress` (run progress), `release_notes` (RELEASE_NOTES.md from the git history).
+- **Basics:** `http` (requests to sites with limits), `models` (vacancy and company), `config`, `settings`
+  (the `settings.toml` model), `keys` (normalised URLs and company names), `fsutil` (atomic file writes),
+  `reasons` (codes of reject reasons), `progress` (run progress), `release_notes` (RELEASE_NOTES.md from the git
+  history).
 - **Vacancy sources:** `ats` (public ATS APIs and board discovery), `freehire`, `aggregators`, `sites` (job boards
-  and career pages), `bigtech` (Workday, Oracle, Microsoft, Amazon), `telegram`.
+  and career pages), `bigtech` (Workday, Oracle, Microsoft, Amazon), `telegram`, `freehire_companies` (a one-off
+  search for new companies in the freehire catalog).
 - **Selection:** `filters` (title, location, employment), `verify` (full-text checks), `stack` (the main
   language of the stack: Python or another one), `language`, `staffing`,
   `geo`, `levels`.
 - **Scoring:** `relevance` (score), `cv_match` (Fit % and missing skills), `salary`, `tiers`, `industry`
   (company industry; does not change the score).
 - **Results:** `report`, `html_report`, `cvgen`, `cover_letter`, `interview_prep`, `outreach`, `market_check`,
-  `mail`, `applications_report`, `applied`, `manual_apps`, `vacancy_lookup`, `coverage` (why a source gave
-  nothing), `cv_profile` / `cv_base` (editing `cv/base.toml` from the Profile page).
+  `vacancy_lookup`, `coverage` (why a source gave nothing), `batch` (the "Package" page).
+- **Applications:** `mail`, `applications_report`, `applied`, `manual_apps`, `interviews` (meetings and hiring
+  processes), `gamification` and `progress_charts` (the "Progress" page), `search_insights` ("Search analytics"),
+  `gcal` (Google Calendar).
+- **Editing from the browser:** `cv_profile` / `cv_base` (`cv/base.toml`), `search_config` (`companies.txt`,
+  `staffing_blacklist.txt`, `settings.toml`).
 
 A source only returns vacancies and knows nothing about filters and reports. To add one, write a function that
 returns vacancies and add it to the source list (`SOURCES` in `aggregators.py` or `sites.py`).
@@ -122,7 +162,8 @@ most one request per second: every site has its own queue. The whole collection 
 no site gets extra requests.
 
 **The board list maintains itself.** `ats_mapping.json` records which ATS a company uses and under what name. The
-name is guessed automatically; if the guess fails, there is a new attempt in 30 days. If a board is gone (404,
+name is guessed automatically; if the guess fails, there is a new attempt after 30–43 days
+(`RECHECK_NOT_FOUND_DAYS` + up to `RECHECK_SPREAD_DAYS`, a term of its own for each company). If a board is gone (404,
 401/403/410, or an HTML page instead of data), it is searched again in the same run. Entries fixed by hand are
 marked `"manual": true` and automation leaves them alone.
 
@@ -228,9 +269,9 @@ processes. Two runs never go at once. The UI sees a run even if it was started f
 - *Stop entirely.* The queue is cleared and the run process ends with all its children (`taskkill /T` on
   Windows). The report of the previous run stays.
 
-**Heavy pages are cached.** "CV vs market" and "Skills" are computed in the background when the server starts and
-after each run, and stored in `state/web_cache.json` (keyed by the modification time of vacancies, CVs and
-letters), so they open instantly.
+**Heavy pages are cached.** "Today", "CV vs market", "Companies" and the scoring skills are computed in the background
+when the server starts and after each run, and stored in `state/web_cache.json` (keyed by the modification time of
+vacancies, CVs and letters), so they open instantly.
 
 Remember: restarting the server during a run interrupts the run. Restart it when there is no running-run badge at
 the bottom of the left panel.
@@ -250,7 +291,8 @@ no other way. The test `tests/test_network_imports.py` checks it: only `jobhunte
   opened or returns an error, the whole site is skipped.
 - **At most one request per second per site** (or less often, if `Crawl-delay` asks). On 429 or 5xx the request
   is repeated after a pause. A host that times out or drops the connection on `Http.UNREACHABLE_AFTER` (2)
-  requests in a row is skipped until the end of the run.
+  requests in a row is skipped until the end of the run, and so is one that answers 429 after the retries on
+  `Http.RATE_LIMITED_AFTER` (3) requests in a row.
 - **Redirects follow the same rules.** `requests` does not follow them itself (`allow_redirects=False`): `Http`
   takes `Location` (relative ones too), checks robots.txt for the new address and waits for its host's pause.
   More than `Http.MAX_REDIRECTS` (5) steps or a loop — `FetchError`. A bad link (no `http(s)://` or no host) is a
@@ -259,6 +301,8 @@ no other way. The test `tests/test_network_imports.py` checks it: only `jobhunte
   every address, redirect steps included, passes `check_public_url` — if any address of the host is loopback,
   link-local, LAN or `0.0.0.0`, it is a `PrivateAddress`. The plain `Http` of vacancy sources does not touch DNS:
   their addresses come from code and settings.
+- **Encoding.** A `text/*` answer without `charset` is read by `requests` as ISO-8859-1, which breaks non-Latin
+  text. `Http` takes the encoding from `<meta charset>` at the start of the page, UTF-8 if there is none.
 - **Bot protection is not bypassed.** Sites that load vacancies with scripts or close them in robots.txt are not
   connected.
 - **Nothing is sent.** No applications, no messages. LinkedIn is not read.
@@ -276,7 +320,7 @@ skipped on purpose where they would only add layers.
   `HttpClient` protocol (`jobhunter/http.py`): `get()` plus a read-only `Response`. Only Workday needs POST, so it
   takes the wider `HttpPostClient`. The test double `FakeHttp` (`tests/conftest.py`) inherits from nothing; mypy
   checks it against the protocol, so a fake that drifts from the real client fails CI.
-- **Open for extension.** A new site is a function plus an entry in the `sites.SOURCES` registry (22 sites); a new
+- **Open for extension.** A new site is a function plus an entry in the `sites.SOURCES` registry (23 sites); a new
   ATS is an entry in `ats.PLATFORMS` (9 platforms). The run itself does not change.
 - **Anti-corruption layer.** Adapters translate foreign formats (ATS JSON, JSON-LD, RSS, Telegram posts) into one
   `Job` (`jobhunter/models.py`). Filters, scoring and reports never know where a vacancy came from. `models`
@@ -291,7 +335,7 @@ skipped on purpose where they would only add layers.
 **What is left out on purpose (KISS)**
 
 - **No database, queue or frontend build.** State is JSON and TOML files, pages are Jinja2, slow pages are cached
-  in memory with the files' mtimes as the key. For one user this is the right size, and there is nothing to operate.
+  in `state/web_cache.json` with the files' mtimes as the key. For one user this is the right size, and there is nothing to operate.
 - **No full DDD.** The modules are already split by meaning: sourcing → screening and scoring → applications →
   documents → reporting. Aggregates, repositories and domain events pay off when many pieces of data change
   together and must stay consistent. Nothing like that happens here: a vacancy is collected, filtered and lands
@@ -311,11 +355,9 @@ skipped on purpose where they would only add layers.
 **Known debt**
 
 - ATS responses are read through `dict.get` chains, not typed models.
-- The most complex report functions now are `report._table` and `report._new_section` (cyclomatic complexity
-  22 and 21). `report.render` and `html_report.render` are already split: sorting vacancies into sections
-  (`report._split`), the appendix, the summary, the table row and the filter buttons are separate functions.
-- The most complex in the project now are `cvgen.build_markdown` (53), `market_check.advice` (40) and
-  `relevance.Profile.score` (38): each is a long chain of rules; they are the next candidates to split.
+- The most complex functions (cyclomatic complexity) are long chains of rules for foreign formats: the Telegram
+  post parsers in `telegram.py`, `verify.check`, `cv_match.CvProfile.analyze`, `sites.manual_jobs`. They are the next
+  candidates to split.
 
 ## Where to look next
 
@@ -324,7 +366,7 @@ skipped on purpose where they would only add layers.
 | A new source or ATS | [sources.md](sources.md), `jobhunter/ats.py`, `jobhunter/sites.py` |
 | A wrongly found company board | [sources.md](sources.md#fixing-ats_mappingjson) |
 | Filters and full-text checks | [filters.md](filters.md), `jobhunter/verify.py` |
-| Company industries, the Companies page | [industry.md](industry.md), `jobhunter/industry.py` |
+| Company industries, the Companies page | [industry.md](industry.md), `jobhunter/industry.py`, `tests/test_industry.py` |
 | Vacancy order, score, Fit % | [scoring.md](scoring.md), `jobhunter/relevance.py`, `jobhunter/cv_match.py` |
 | CV, cover letter, interview prep | [cv.md](cv.md), [interview-prep.md](interview-prep.md), `cv/base.example.toml` |
 | Mail and application statuses | [applications.md](applications.md), `jobhunter/mail.py` |
