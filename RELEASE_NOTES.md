@@ -2,6 +2,23 @@
 
 Built from the git history automatically after a push to main (`python -m jobhunter.release_notes`). Newest changes first.
 
+## 2026-12-14
+
+### robots.txt redirects under the address check, robots.txt and source tables, reply due on Today, Jobicy board (#54)
+
+- Links from the web UI: robots.txt was fetched with automatic redirects, so a public site could answer 302 to 127.0.0.1 or the local network and the request went there without check_public_url (SSRF, found by an external audit). robots.txt redirects (RFC 9309, up to 5) are now followed by hand like the main request: every step waits for its own host's pause, and Http(public_only=True) checks each address. check_public_url refuses a host that does not resolve instead of skipping the check
+- Sources: a robots.txt column — the check outcome over the source's hosts in the last run (open / closed / unavailable, hosts in the hint); Http records it per source (robots_seen), main.py writes it to sources_latest.json
+- Pipeline: a "Source · Found · Passed the filter · Errors" table on the "Where vacancies come from" tab; the filter stage writes passed per source
+- Vacancy report: the numbers in the "Show" and "Fit" selects follow the other filters ("New" with Fit ≥ 80 is how many new ones have Fit ≥ 80)
+- Applications: "Note / Stage / Remind" buttons in the card open the event form with the company, kind and position; "Remind" is a note a week ahead. "Days" of a closed process is its length, not empty
+- Today: "Reply due" instead of "Silent for over 7 days" — long waits for an answer and stalled stages, cleared by a "Remind" note; upcoming calls as a row with a stage / task pill like on Calendar; letter dates without a company are DD.MM like elsewhere
+- Interview prep: the previous job's tenure in the pitch comes from its dates in the CV, not a hardcoded phrase
+- New board: Jobicy via its open JSON API (jobicy_url, jobicy_geos), one request per region, repeats dropped
+- Tests: robots.txt redirects, robots outcome per source, passed counts, filter counts and the Today call row (node), tenure, reply due, card buttons, Jobicy
+- Docs: architecture.md, web-ui.md, configuration.md, testing.md, sources.md, interview-prep.md
+
+<sub>3748527</sub>
+
 ## 2026-12-12
 
 ### Score breakdown, industry accent in CVs, target industries, letters without repeats (#53)
