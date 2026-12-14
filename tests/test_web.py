@@ -304,7 +304,7 @@ def test_sidebar_sections_markup(client):
 
 def test_today_layout(client, tmp_path):
     """Today: a header with "Start run" and "Review new", "Next step", two tiles and the rank strip,
-    strong vacancies on the left, calls and "silent" on the right; the run block is a compact strip with "Stop" and a link
+    strong vacancies on the left, calls and "reply due" on the right; the run block is a compact strip with "Stop" and a link
     to Pipeline (pipeline.js drives it through the same ids)."""
     http, _, jobs = client
     (jobs / "2026-11-30.json").write_text(json.dumps([
@@ -318,7 +318,7 @@ def test_today_layout(client, tmp_path):
     assert "streak" in strip and "XP" in strip
     assert re.findall(r"<a [^>]*>[^<]*</a>", strip) == ['<a class="push small" href="/progress">Progress →</a>']
     assert "Senior Backend Engineer" in page and 'href="https://example.com/a"' in page
-    assert "Silent for over 7 days" in page and 'id="calls"' in page
+    assert "Reply due" in page and 'id="calls"' in page
     for id_ in ("run-strip", "headline", "overall-fill", "overall-pct", "overall-eta", "stop-btn", "script", "subline"):
         assert f'id="{id_}"' in page
     assert 'href="/pipeline"' in page and "http://127.0.0.1" not in page  # the step links are relative
@@ -390,8 +390,8 @@ def test_sources_tabs_and_open_table(client, monkeypatch, tmp_path):
     http, web, _ = client
     sources = tmp_path / "sources.json"
     sources.write_text(json.dumps({
-        "Acme": {"kind": "ats", "jobs": 5, "error": "", "platform": "lever", "slug": "acme"},
-        "Globex": {"kind": "ats", "jobs": 0, "error": ""},
+        "Acme": {"kind": "ats", "jobs": 5, "error": "", "platform": "lever", "slug": "acme", "robots": "ok"},
+        "Globex": {"kind": "ats", "jobs": 0, "error": "", "robots": "disallowed", "robots_hosts": "globex.example"},
     }), encoding="utf-8")
     monkeypatch.setattr(web, "SOURCES_FILE", sources)
     monkeypatch.setattr(web.coverage, "gaps", lambda s: {
@@ -406,9 +406,11 @@ def test_sources_tabs_and_open_table(client, monkeypatch, tmp_path):
     assert "<details class=\"card fold\"" not in html
     pane = html.split('data-pane="all"', 1)[1].split('data-pane="telegram"', 1)[0]
     assert pane.index('data-seg="gap"') < pane.index('id="q"') < pane.index('id="sources"')
-    for column in ("Source", "Type", "Vacancies fetched", "Last run", "Why empty"):
+    for column in ("Source", "Type", "Vacancies fetched", "Last run", "robots.txt", "Why empty"):
         assert f">{column}</th>" in pane
     assert "lever / acme" in pane and "checked 03.12" in pane
+    assert '<span class="warn" title="globex.example">closed</span>' in pane  # robots.txt outcome from the run
+    assert '<span class="ok">open</span>' in pane
 
 
 def test_pipeline_layout(client) -> None:

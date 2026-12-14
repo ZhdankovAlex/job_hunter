@@ -21,6 +21,7 @@ class Job:
     location: str
     url: str
     source: str
+    origin: str = ""  # the run's source that gave it (key in state/sources_latest.json)
     posted: datetime | None = None
     description: str = ""
     remote: bool | None = None

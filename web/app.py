@@ -417,7 +417,7 @@ def index() -> RedirectResponse:
 @app.get("/today", response_class=HTMLResponse, include_in_schema=False)
 def today_page(request: Request) -> HTMLResponse:
     """The start page: the next step, the week / streak / rank, strong vacancies of the latest report, calls and who is
-    silent; a run — by the header button and the progress bar while it goes (details — on "Pipeline")."""
+    due a reply; a run — by the header button and the progress bar while it goes (details — on "Pipeline")."""
     reports = report_list()
     return page(request, "today", report=reports[0] if reports else None, now=date.today(), **today_summary())
 
@@ -445,7 +445,7 @@ def today_summary() -> dict[str, Any]:
                      "link": step.link.removeprefix(gm.WEB_URL), "link_text": step.link_text},
             "week": {"n": g.week_n, "goal": g.goal}, "streak": {"now": g.streak, "best": g.best_streak},
             "rank": {"name": g.rank, "next": g.next_rank, "need": g.need_xp, "progress": g.progress},
-            "waiting": gm.waiting_days(apps, today), "lead_fit": gm.LEAD_FIT,
+            "reply_due": [d._asdict() for d in gm.reply_due(apps, today)], "lead_fit": gm.LEAD_FIT,
             "leads": leads and {"day": leads.day, "total": leads.total, "strong": leads.strong, "jobs": leads.jobs[:6],
                                 "more": len(leads.jobs)},
         }

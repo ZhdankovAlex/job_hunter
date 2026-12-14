@@ -37,7 +37,7 @@ from jobhunter.ats import PLATFORMS, AtsClient
 from jobhunter.companies import load_companies
 from jobhunter.cv_match import CvProfile
 from jobhunter.fsutil import atomic_write_text
-from jobhunter.http import Http, cancel as http_cancel
+from jobhunter.http import Http, cancel as http_cancel, robots_seen, robots_summary
 from jobhunter.models import norm_name
 from jobhunter.reasons import GROUPS, Reject
 from jobhunter.relevance import Profile
@@ -94,7 +94,16 @@ def parse_args():
 def collect(args, companies, http, ats, career_pages=()):
     """All sources in parallel; the 1 req/s limit is kept for each host separately."""
     jobs = []
-    track = progress.tracked  # marks the source as "in work" for the time of the request
+    robots: dict[str, dict[str, str]] = {}  # source -> {host: robots.txt outcome}
+
+    def track(name, fn, *args):
+        """Marks the source as "in work" for the time of the request and collects robots.txt outcomes of its hosts."""
+        with robots_seen() as seen:
+            try:
+                return progress.tracked(name, fn, *args)
+            finally:
+                robots[name] = seen
+
     kinds: dict[str, str] = {}  # source -> kind: ats / aggregator / site / career_page
     results: dict[str, dict] = {}  # result per source -> state/sources_latest.json
     with ThreadPoolExecutor(max_workers=config.WORKERS) as pool:
@@ -122,6 +131,8 @@ def collect(args, companies, http, ats, career_pages=()):
                 name = futures[future]
                 try:
                     found = future.result()
+                    for job in found:
+                        job.origin = name
                     jobs.extend(found)
                     results[name] = {"kind": kinds[name], "jobs": len(found), "error": ats.failures.get(name, "")}
                     progress.tally("source_kinds", kinds[name], len(found))
@@ -138,8 +149,24 @@ def collect(args, companies, http, ats, career_pages=()):
             ats.save()
             for name, entry in results.items():
                 entry.update((ats.mapping.get(name) or {}) if entry["kind"] == "ats" else {})
+                entry["robots"], entry["robots_hosts"] = robots_summary(robots.get(name, {}))
             atomic_write_text(SOURCES_FILE, json.dumps(results, ensure_ascii=False, indent=1))
     return jobs
+
+
+def save_passed(fetched: list, matched: list) -> None:
+    """"Passed the filter" per source — the passed field in state/sources_latest.json (the table on Pipeline).
+    Sources from collect(); vacancies of other stages (freehire, Telegram) are not counted here."""
+    if not any(j.origin for j in fetched):
+        return  # the Sources stage was skipped — the file holds the previous run's results, leave them
+    try:
+        sources = json.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    passed = Counter(j.origin for j in matched if j.origin)
+    for name, entry in sources.items():
+        entry["passed"] = passed.get(name, 0)
+    atomic_write_text(SOURCES_FILE, json.dumps(sources, ensure_ascii=False, indent=1))
 
 
 def _reason_group(job) -> str:
@@ -493,6 +520,7 @@ def _stage_filter(ctx: RunContext) -> None:
         ctx.matched.append(job)
         progress.tally("rejects", "passed")
         progress.event("found", f"{job.company} — {job.title} ({job.location or 'remote'})")
+    save_passed(ctx.fetched, ctx.matched)
 
 
 def _stage_freehire_texts(ctx: RunContext) -> None:

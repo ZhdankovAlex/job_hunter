@@ -296,10 +296,12 @@ no other way. The test `tests/test_network_imports.py` checks it: only `jobhunte
 - **Redirects follow the same rules.** `requests` does not follow them itself (`allow_redirects=False`): `Http`
   takes `Location` (relative ones too), checks robots.txt for the new address and waits for its host's pause.
   More than `Http.MAX_REDIRECTS` (5) steps or a loop — `FetchError`. A bad link (no `http(s)://` or no host) is a
-  `FetchError` too, before any request.
+  `FetchError` too, before any request. Redirects of robots.txt itself (RFC 9309) are followed by hand the same
+  way, under each step's host pause; a loop or more than 5 steps — robots.txt is unavailable, the host is skipped.
 - **Links from the web UI — public addresses only.** A vacancy by link is read with `Http(public_only=True)`:
-  every address, redirect steps included, passes `check_public_url` — if any address of the host is loopback,
-  link-local, LAN or `0.0.0.0`, it is a `PrivateAddress`. The plain `Http` of vacancy sources does not touch DNS:
+  every address, redirect steps included (robots.txt redirects too), passes `check_public_url` — if any address
+  of the host is loopback, link-local, LAN or `0.0.0.0`, it is a `PrivateAddress`; a host with no address found is
+  a `FetchError`. The remaining risk is DNS rebinding between the check and the connection — accepted for a local tool. The plain `Http` of vacancy sources does not touch DNS:
   their addresses come from code and settings.
 - **Encoding.** A `text/*` answer without `charset` is read by `requests` as ISO-8859-1, which breaks non-Latin
   text. `Http` takes the encoding from `<meta charset>` at the start of the page, UTF-8 if there is none.

@@ -50,14 +50,17 @@ window.jobhunterEvent = {
     setMode(ref);
     form.note.focus();
   },
-  // a kanban card was dropped into a column: a new event of that kind, date now; the user saves it
-  add({ company, kind }) {
+  // a kanban card was dropped into a column or "Note / Stage / Remind" was pressed in the card: a new event of that
+  // kind, date now ("Remind" — in days days), position — the row's role; the user saves it
+  add({ company, kind, title = '', days = 0, note = '' }) {
     clearForm();
     showForm(true);
     form.company.value = company;
     form.kind.value = kind;
-    const now = new Date();
-    form.date.value = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);  // local, no seconds
+    form.title.value = title;
+    form.note.value = note;
+    const at = new Date(Date.now() + days * 86400000);
+    form.date.value = new Date(at - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16);  // local, no seconds
     form.note.focus();
   },
   close() { if (!form.hidden) showForm(false); },

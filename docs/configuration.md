@@ -158,7 +158,7 @@ State files and `cv/base.toml` are written atomically (`jobhunter/fsutil.py`: a 
 | `progress_control.json` | A request from the web UI to skip a stage of the running run |
 | `jobs/<date>.json` | Vacancies of every report with text — for CVs from old reports |
 | `jobs_latest.json` | Vacancies of the last report with text — for `cvgen.py` |
-| `sources_latest.json` | How many vacancies every source gave in the last run, errors |
+| `sources_latest.json` | How many vacancies every source gave in the last run, errors and the robots.txt outcome (`robots`: ok / disallowed / unavailable, `robots_hosts`), how many passed the filter (`passed`, written by the filter stage) — the Sources and Pipeline pages |
 | `freehire_latest.json`, `freehire_jobs.json`, `freehire_cache/` | freehire queries and responses |
 | `seen.json` | When a vacancy first appeared (the 🆕 mark) |
 | `rejected_latest.tsv` | Everything the filters dropped, with the reason and a quote |

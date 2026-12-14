@@ -616,6 +616,47 @@ def web3career(http: HttpClient) -> Iterator[Job]:
             )
 
 
+_JOBICY_PERIOD = {"yearly": "year", "monthly": "month", "weekly": "week", "daily": "day", "hourly": "hour"}
+
+
+def jobicy(http: HttpClient) -> Iterator[Job]:
+    """Jobicy: an open JSON API (`jobicy_url`), one request per region from `jobicy_geos`; all vacancies are remote.
+
+    Anywhere comes in the results of any region; a vacancy listed in several regions is yielded once.
+    """
+    cfg = _boards()
+    base = cfg.get("jobicy_url", "")
+    if not base:
+        return
+    sep = "&" if "?" in base else "?"
+    seen: set[object] = set()
+    for geo in cfg.get("jobicy_geos") or [""]:
+        raw = _get(http, base + (f"{sep}geo={geo}" if geo else ""))
+        try:
+            items = json.loads(raw).get("jobs") or []
+        except (ValueError, AttributeError) as e:
+            raise FetchError(f"jobicy: not JSON ({geo or 'all regions'})") from e
+        for p in items:
+            if not isinstance(p, dict) or p.get("id") in seen or not p.get("url"):
+                continue
+            seen.add(p.get("id"))
+            geo_text = re.sub(r"\s*,\s*", ", ", str(p.get("jobGeo") or "")).strip()
+            anywhere = geo_text in ("", "Anywhere")
+            yield Job(
+                company=html.unescape(str(p.get("companyName") or "")),
+                title=html.unescape(str(p.get("jobTitle") or "")),
+                location="Remote, Worldwide" if anywhere else f"Remote, {geo_text}",
+                url=str(p["url"]),
+                posted=parse_date(p.get("pubDate")),
+                description=html_to_text(p.get("jobDescription") or p.get("jobExcerpt")),
+                remote=True,
+                employment=", ".join(map(str, p.get("jobType") or [])),
+                salary=_salary_range(p.get("salaryMin"), p.get("salaryMax"), p.get("salaryCurrency"),
+                                     _JOBICY_PERIOD.get(str(p.get("salaryPeriod")), "year")),
+                source="jobicy",
+            )
+
+
 _EURJ_LOC_RX = re.compile(r"<loc><!\[CDATA\[(https://euremotejobs\.com/job/([a-z0-9-]+)/?)\]\]></loc>")
 _EURJ_PRIORITY_RX = re.compile(r"python|back-?end|django|fastapi")
 _EURJ_MANY_COUNTRIES = 8  # a longer list is shortened (there can be 170 countries) to keep the report small
@@ -1245,6 +1286,7 @@ SOURCES.update({
     "weworkremotely": weworkremotely,
     "pyjobs": pyjobs,
     "web3.career": web3career,
+    "jobicy": jobicy,
     "euremotejobs": euremotejobs,
     "hn": hn_whoishiring,
     "talanto": talanto,

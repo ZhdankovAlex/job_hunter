@@ -6,6 +6,7 @@ import re
 import socket
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
@@ -63,14 +64,20 @@ def check_public_url(url: str) -> None:
     """A link sent from the web UI does not point to loopback, link-local, LAN or 0.0.0.0.
 
     Every address of the host is checked: requests may connect to any of them. A host that does not resolve
-    is let through — the request fails by itself. Vacancy sources don't need this: their addresses come from
-    code and settings, not from a form.
+    is refused, not let through: requests would resolve the name itself, possibly to a local address by then.
+    DNS rebinding (the name changes its address between the check and the connection) remains — an accepted
+    risk for a local tool. Vacancy sources don't need this: their addresses come from code and settings,
+    not from a form.
 
     Raises:
         PrivateAddress: at least one address of the host is local.
+        FetchError: the host's address was not found.
     """
     host = urlsplit(url).hostname or ""
-    bad = [a for a in _resolve(host) if _is_local(a)]
+    addrs = _resolve(host)
+    if not addrs:
+        raise FetchError(f"{url}: could not find the address of {host}")
+    bad = [a for a in addrs if _is_local(a)]
     if bad:
         raise PrivateAddress(f"{url}: address {bad[0]} is this computer or the local network, such links are not read")
 
@@ -146,6 +153,40 @@ class Response(Protocol):
     def url(self) -> str: ...
 
     def json(self) -> Any: ...
+
+
+# robots.txt outcome per source: collect() opens a journal on the source's thread, Http writes hosts into it.
+# States from best to worst: ok < disallowed (the path is closed) < unavailable (robots.txt not read, host skipped).
+ROBOTS_STATES = ("ok", "disallowed", "unavailable")
+_robots_journal = threading.local()
+
+
+@contextlib.contextmanager
+def robots_seen() -> Iterator[dict[str, str]]:
+    """A journal {host: worst robots.txt outcome} for the duration of the block in this thread."""
+    seen: dict[str, str] = {}
+    previous = getattr(_robots_journal, "seen", None)
+    _robots_journal.seen = seen
+    try:
+        yield seen
+    finally:
+        _robots_journal.seen = previous
+
+
+def note_robots(host: str, state: str) -> None:
+    """Record the host's robots.txt outcome in the thread's journal, if one is open; a worse outcome is kept."""
+    seen: dict[str, str] | None = getattr(_robots_journal, "seen", None)
+    if seen is not None and ROBOTS_STATES.index(state) >= ROBOTS_STATES.index(seen.get(host, "ok")):
+        seen[host] = state
+
+
+def robots_summary(seen: dict[str, str]) -> tuple[str, str]:
+    """(worst outcome, hosts with it, comma-separated — empty for ok); ('', '') — there were no requests."""
+    if not seen:
+        return "", ""
+    worst = max(seen.values(), key=ROBOTS_STATES.index)
+    hosts = ", ".join(sorted(h for h, s in seen.items() if s == worst)) if worst != "ok" else ""
+    return worst, hosts
 
 
 @runtime_checkable
@@ -226,18 +267,45 @@ class Http:
             )
             self._next_slot[host] = time.monotonic() + interval
 
-    def _load_robots(self, scheme: str, host: str) -> _Robots | None:
-        r = None
+    def _get_robots_txt(self, url: str) -> requests.Response | None:
+        """GET robots.txt with one retry on a network failure; None if it did not work."""
+        host = urlsplit(url).netloc
         error: Exception | None = None
-        for _ in range(2):  # one retry on a network failure
+        for _ in range(2):
             self._throttle(host)
             try:
-                r = self._session().get(f"{scheme}://{host}/robots.txt", timeout=20)
-                break
+                return self._session().get(url, timeout=20, allow_redirects=False)
             except requests.RequestException as e:
                 error = e
-        if r is None:
-            log.warning("robots.txt unavailable for %s (%s) — host skipped", host, error)
+        log.warning("robots.txt unavailable: %s (%s) — host skipped", url, error)
+        return None
+
+    def _load_robots(self, scheme: str, host: str) -> _Robots | None:
+        """The host's robots.txt. Redirects (RFC 9309: up to 5) are followed by hand, as in _request: every step
+        waits for its own host's pause, and with public_only also passes check_public_url — otherwise a public
+        site could redirect the robots.txt request to this computer or the local network.
+
+        Raises:
+            FetchError: public_only and a redirect leads to a local or unresolvable address.
+        """
+        url = f"{scheme}://{host}/robots.txt"
+        visited = {url}
+        for _ in range(self.MAX_REDIRECTS + 1):
+            r = self._get_robots_txt(url)
+            if r is None:
+                return None
+            location = r.headers.get("Location") if r.status_code in _REDIRECT_CODES else None
+            if not location:
+                break
+            url = self._prepare_url("GET", urljoin(url, location))
+            if url in visited:
+                log.warning("robots.txt %s: redirect loop — host skipped", host)
+                return None
+            visited.add(url)
+            if self.public_only:
+                check_public_url(url)
+        else:
+            log.warning("robots.txt %s: more than %s redirects — host skipped", host, self.MAX_REDIRECTS)
             return None
         if r.status_code == 200:
             return _Robots(r.text, config.USER_AGENT.lower())
@@ -257,7 +325,9 @@ class Http:
                 self._robots.setdefault(host, robots)
         robots = self._robots[host]
         path = parts.path + ("?" + parts.query if parts.query else "")
-        if robots is None or not robots.allowed(path):
+        state = "unavailable" if robots is None else "ok" if robots.allowed(path) else "disallowed"
+        note_robots(host, state)
+        if state != "ok":
             raise RobotsDisallowed(f"robots.txt disallows {url}")
 
     def get(self, url: str, params: Params | None = None, timeout: float = 40,

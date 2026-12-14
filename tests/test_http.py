@@ -96,3 +96,32 @@ def test_html_without_charset_is_read_as_utf8(monkeypatch):
     for charset in ("", "; charset=utf-8"):
         monkeypatch.setattr(h, "_session", lambda c=charset: type("S", (), {"request": lambda *a, **k: answer(c)})())
         assert h.get("https://ok.example/job").text == "<p>Привет, мир</p>"
+
+
+def test_robots_outcome_is_recorded_per_source(monkeypatch):
+    """The robots.txt outcome is kept per source: Sources shows it in the robots.txt column."""
+    h = http_mod.Http(min_interval=0)
+
+    class Robots(_Session):
+        def get(self, url, timeout=20, allow_redirects=True):
+            r = requests.Response()
+            r.status_code, r._content = {"https://ok.example/robots.txt": (200, b"User-agent: *\nDisallow: /api/"),
+                                         "https://down.example/robots.txt": (503, b"")}[url]
+            return r
+
+    monkeypatch.setattr(h, "_session", lambda: Robots(lambda url: 200))
+    with http_mod.robots_seen() as seen:
+        h.get("https://ok.example/jobs")
+    assert http_mod.robots_summary(seen) == ("ok", "")
+    with http_mod.robots_seen() as seen:
+        h.get("https://ok.example/jobs")
+        with pytest.raises(http_mod.RobotsDisallowed):
+            h.get("https://ok.example/api/jobs")
+    assert http_mod.robots_summary(seen) == ("disallowed", "ok.example")
+    with http_mod.robots_seen() as seen, pytest.raises(http_mod.RobotsDisallowed):
+        h.get("https://down.example/jobs")
+    assert http_mod.robots_summary(seen) == ("unavailable", "down.example")
+    with http_mod.robots_seen() as seen:
+        pass
+    assert http_mod.robots_summary(seen) == ("", "")
+    h.get("https://ok.example/jobs")  # outside robots_seen nothing is written and nothing fails

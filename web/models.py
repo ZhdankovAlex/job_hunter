@@ -218,10 +218,14 @@ class Source(BaseModel):
     name: str
     kind: str = Field(description="ats / aggregator / site / career_page / …")
     jobs: int = Field(description="Vacancies the source gave")
+    passed: int | None = Field(None, description="Of them passed the filter; null — a run without the filter stage")
     error: str = Field(description="Error or ''")
     reason: str = Field(description="Why there are no vacancies in the report (a gaps.groups key) or ''")
     detail: str
     checked: str = Field(description="When the board was checked, if it matters for the reason, or ''")
+    robots: str = Field("", description="robots.txt outcome over the source's hosts: ok / disallowed (path closed) / "
+                                         "unavailable (robots.txt not read) or '' — there were no requests")
+    robots_hosts: str = Field("", description="Hosts with this outcome, comma-separated; '' for ok")
     platform: str | None = Field(None, description="ATS platform; null — board not found")
     slug: str | None = None
 

@@ -41,8 +41,8 @@ def test_page_header_filters_and_split():
     assert 'id="q"' in head and '<select id="mode"' in head and '<select id="fit"' in head
     # the modes of the former pills are kept: Fit ≥ 80 is in the second select
     for mode in ("all", "new", "top", "ok", "full", "reloc", "check"):
-        assert f'<option value="{mode}">' in head, mode
-    assert '<option value="80">Fit ≥ 80 (1)</option>' in head
+        assert f'<option value="{mode}" data-label=' in head, mode
+    assert '<option value="80" data-label="Fit ≥ 80">Fit ≥ 80 (1)</option>' in head
     head_row = re.search(r'<table id="jobs"><thead><tr>(.*?)</tr>', page).group(1)
     assert re.findall(r"<th[^>]*>([^<]+)</th>", head_row) == ["Fit", "Role", "Company", "Format", "Date"]
     assert '<aside class="panel pv" id="pv"' in page

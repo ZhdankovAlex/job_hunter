@@ -325,6 +325,11 @@ html.in-app .ev-edit:hover { color: var(--accent); }
 .drawer h2 { display: block; margin: 0 0 var(--sp-2); font-size: var(--fs-xl); } .drawer h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); }
 .drawer p { margin: 0 0 var(--sp-2); }
 body.kb-on .bar button.st { display: none; }
+/* "Note / Stage / Remind" in the card — the page's "＋ Event" form; not shown from disk (nothing to save with) */
+.acts { display: none; } html.in-app .acts { display: flex; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.acts .act { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: var(--r-sm);
+             height: var(--ctl-h-sm); padding: 0 var(--sp-3); cursor: pointer; font-size: var(--fs-sm); }
+.acts .act:hover { border-color: var(--accent); color: var(--accent); }
 .drawer .again { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--accent-soft); }
 .chip { padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--accent-soft); font-size: var(--fs-xs); }
 .tl { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--line); }
@@ -399,6 +404,7 @@ KANBAN = [(s, status_name(s)) for s in STATUS_ORDER]
 KANBAN_COLLAPSED = [REJECTED]
 # a card dropped into a column opens the "＋ Event" form with this kind; "Waiting" is a computed status, not an event
 KANBAN_DROP = {ACTIVE: "interview", PAUSED: "paused", OFFER: "offer", DECLINED: "declined", REJECTED: "rejected"}
+REMIND_DAYS = 7  # "Remind" in the card: a note a week ahead (shown in "Upcoming calls", has "📅")
 
 # Cards come from the table rows (company, role, "stage · date"); filters and search hide rows, the board is redrawn
 # after them. A folded column is a narrow strip with a counter (a click unfolds it), "‹" in the header of a visible one
@@ -500,6 +506,13 @@ if (host) {
     if (cal && host.calendar) {  // "📅" — a preview of the event on the page; it is created only on a button
       e.preventDefault();
       host.calendar({ company: cal.dataset.company, date: cal.dataset.date, kind: cal.dataset.kind });
+      return;
+    }
+    const act = e.target.closest('.act');  // card buttons: a new event of the company, "Remind" — in data-days
+    if (act) {
+      const box = act.parentElement;
+      host.add({ company: box.dataset.company, kind: act.dataset.kind, title: box.dataset.title,
+                 days: +(act.dataset.days || 0), note: act.dataset.note || '' });
       return;
     }
     const ev = e.target.closest('.ev-edit');
@@ -683,6 +696,10 @@ def render(day: date, apps: list, unknown: list, address: str, sheet=None, warni
         role = role_of(app)
         # days of silence matter only for live processes: waiting (after timeout_days() — a rejection) and stages (follow up)
         silent = max(0, (now - app.last.when).days) if status in (ACTIVE, WAITING) else None
+        # for closed ones (offer, pause, rejection) silence doesn't matter — the process length does: from the last
+        # application (a repeat application is a new process; without one — from the first event) to the last event
+        start = max((e.when for e in app.events if e.kind == mail.APPLIED and e.when <= app.last.when), default=app.first)
+        length = None if silent is not None else max(0, (app.last.when - start).days)
         def kind_name(e):  # "stage", but a meeting cancellation letter is "cancelled"
             return "cancelled" if e.kind == mail.INTERVIEW and _CANCELLED_RX.search(e.subject) else KIND_NAMES[e.kind]
         def step(e, company_name: str = app.company) -> str:
@@ -720,12 +737,19 @@ def render(day: date, apps: list, unknown: list, address: str, sheet=None, warni
         card = (
             f'<div class="card" hidden><h2>{_e(app.company)}</h2>'
             f'<p class="small">{f"{_e(role)} · " if role else ""}{pill(status)}{f" {_e(why)}" if why else ""}</p>'
+            f'<div class="acts" data-company="{_e(app.company)}" data-title="{_e(role)}">'
+            '<button class="act" data-kind="other" type="button">Note</button>'
+            '<button class="act" data-kind="interview" type="button">Stage</button>'
+            f'<button class="act" data-kind="other" data-days="{REMIND_DAYS}" data-note="Follow up" '
+            f'type="button" title="a note {REMIND_DAYS} days ahead">Remind</button></div>'
             f'{f"<p class=again>{_e(again_note)}</p>" if again_note else ""}'
             f'<p class="small">got to: {_e(stage_names[stage])} · first event {_ddmm(app.first, today)}</p>'
             f'<h3>Timeline</h3><ol class="tl">{timeline}</ol>'
             f'<h3>Files</h3>{f"<ul class=files>{files}</ul>" if files else "<p class=small>no files in cv_out/</p>"}</div>'
         )
         late = " late" if status == WAITING and silent is not None and silent > late_after else ""
+        days_td = (f'<td class="n{late}" data-sort="{silent}">{silent}</td>' if silent is not None else
+                   f'<td class="n muted" data-sort="-1" title="the process took {length} days">{length}</td>')
         rows.append(
             f'<tr data-{status}="1" data-st="{status}" data-company="{_e(app.company)}"{again_attr} tabindex="0">'
             f'<td data-sort="{_e(app.company.lower())}"><b>{_e(app.company)}</b>{card}</td>'
@@ -733,11 +757,11 @@ def render(day: date, apps: list, unknown: list, address: str, sheet=None, warni
             f'<td data-sort="{STATUS_ORDER.index(status)}"{f" title={chr(34)}{_e(why)}{chr(34)}" if why else ""}>{pill(status)}</td>'
             f'<td class="muted" data-sort="{_FUNNEL_RANK[stage]}">{_e(stage_names[stage])}</td>'
             f'<td class="n" data-sort="{app.last.when:%Y%m%d%H%M}">{_ddmm(app.last.when, today)}</td>'
-            f'<td class="n{late}" data-sort="{-1 if silent is None else silent}">{"" if silent is None else silent}</td>'
+            f"{days_td}"
             "</tr>"
         )
     unknown_rows = [
-        f'<tr><td>{datetime.fromtimestamp(m["date"], tz=UTC):%d.%m.%y}</td><td>{_e(KIND_NAMES[m["kind"]])}</td>'
+        f'<tr><td>{_ddmm(datetime.fromtimestamp(m["date"], tz=UTC), day)}</td><td>{_e(KIND_NAMES[m["kind"]])}</td>'
         f'<td class="small">{_e(m["from"])}</td>'
         f'<td><a href="{_e(_thread_link(address, m["thread"]))}" target="_blank" rel="noopener">{_e(m["subject"][:110])}</a></td></tr>'
         for m in sorted(unknown, key=lambda m: -m["date"])

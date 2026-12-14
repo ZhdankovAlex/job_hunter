@@ -44,7 +44,8 @@ class Session:
         r.headers.update(headers)
         return r
 
-    def get(self, url, timeout=None):
+    def get(self, url, **kwargs):
+        self.kwargs.append(kwargs)
         return self._answer("GET", url)
 
     def request(self, method, url, **kwargs):
@@ -377,9 +378,75 @@ def test_check_public_url_every_resolved_address(monkeypatch):
         http_mod.check_public_url("https://mixed.example/")
 
 
-def test_unresolvable_host_is_left_to_the_request(monkeypatch):
+def test_unresolvable_host_is_refused(monkeypatch):
+    """No DNS answer — refused: otherwise requests resolves the name itself, possibly to a local address."""
     monkeypatch.setattr(http_mod, "_resolve", lambda host: [])
-    http_mod.check_public_url("https://no-such-host.example/")  # no DNS answer — the request itself fails
+    with pytest.raises(http_mod.FetchError, match="address"):
+        http_mod.check_public_url("https://no-such-host.example/")
+
+
+@pytest.mark.parametrize("target", [
+    "http://127.0.0.1/",
+    "http://[::1]/robots.txt",
+    "http://[fe80::1]/robots.txt",
+    "http://169.254.169.254/latest/meta-data",
+    "http://192.168.1.1/robots.txt",
+])
+def test_public_only_robots_redirect_into_lan_is_not_followed(clock, monkeypatch, target):
+    """A public site answers /robots.txt with a redirect into the local network — we don't go there."""
+    def route(m, u):
+        return _redirect(target) if u == "https://site.example/robots.txt" else 200
+    session = Session(route)
+    h = http_mod.Http(min_interval=1.0, public_only=True)
+    monkeypatch.setattr(h, "_session", lambda: session)
+    with pytest.raises(http_mod.FetchError):
+        h.get("https://site.example/job")
+    assert [u for _, u in session.calls] == ["https://site.example/robots.txt"]
+    assert all(kw.get("allow_redirects") is False for kw in session.kwargs)
+
+
+def test_public_only_robots_redirect_chain_into_lan(clock, monkeypatch):
+    """Chain: public -> public -> LAN — every step is checked."""
+    def route(m, u):
+        if u == "https://site.example/robots.txt":
+            return _redirect("https://cdn.example/robots.txt")
+        if u == "https://cdn.example/robots.txt":
+            return _redirect("http://10.0.0.5/robots.txt")
+        return 200
+    session = Session(route)
+    h = http_mod.Http(min_interval=1.0, public_only=True)
+    monkeypatch.setattr(h, "_session", lambda: session)
+    with pytest.raises(http_mod.FetchError):
+        h.get("https://site.example/job")
+    assert [u for _, u in session.calls] == ["https://site.example/robots.txt", "https://cdn.example/robots.txt"]
+
+
+def test_robots_redirect_is_followed_manually(clock):
+    """A normal robots.txt redirect (http->https, to www) is followed per RFC 9309 — by hand, under the host pause."""
+    def route(m, u):
+        if u == "https://site.example/robots.txt":
+            return _redirect("https://www.site.example/robots.txt", 301)
+        if u == "https://www.site.example/robots.txt":
+            return 200, "User-agent: *\nDisallow: /private\n", {}
+        return 200
+    session = Session(route)
+    h = http_mod.Http(min_interval=1.0)
+    h._session = lambda: session  # type: ignore[method-assign]
+    assert h.get("https://site.example/jobs").status_code == 200
+    with pytest.raises(http_mod.RobotsDisallowed):
+        h.get("https://site.example/private")
+    assert all(kw.get("allow_redirects") is False for kw in session.kwargs)
+
+
+def test_robots_redirect_loop_means_unavailable(clock):
+    def route(m, u):
+        return _redirect(u) if u.endswith("/robots.txt") else 200
+    session = Session(route)
+    h = http_mod.Http(min_interval=1.0)
+    h._session = lambda: session  # type: ignore[method-assign]
+    with pytest.raises(http_mod.RobotsDisallowed):
+        h.get("https://site.example/jobs")
+    assert len(session.calls) <= http_mod.Http.MAX_REDIRECTS + 1
 
 
 def test_public_only_blocks_redirect_into_lan(clock, monkeypatch):

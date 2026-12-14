@@ -1,6 +1,6 @@
 """Application status and funnel: a repeated process, cancelled meetings, "declined by you", days of silence."""
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from jobhunter import applications_report as ar, mail
 from jobhunter.mail import APPLIED, DECLINED, INTERVIEW, OTHER, PAUSED, REJECTED, Application, Event
@@ -83,7 +83,7 @@ def test_render_history_marks_cancelled_and_hides_silence_for_closed(at, now):
     page = ar.render(now.date(), [open_app, closed], [], "me@example.com")
     assert "cancelled" in page
     row = page[page.index("Closed Inc"):].split("</tr>")[0]
-    assert '<td class="n" data-sort="-1"></td>' in row
+    assert '<td class="n muted" data-sort="-1" title="the process took' in row  # not silence but the process length
 
 
 def test_cancellation_after_rejection_keeps_rejection(at, now):
@@ -395,6 +395,51 @@ def test_kanban_column_folds_back_from_its_header():
     js = ar._KANBAN_JS
     assert 'data-fold="${s}"' in js  # a button in the header of every visible column
     assert "closest('[data-fold]')" in js and "fold(f.dataset.fold, true)" in js
+
+
+def test_render_days_for_closed_process_is_its_length():
+    """"Days" of a closed process (rejection, pause, offer) used to be empty: silence counts only for live ones. Now it
+    is the process length — from the first event to the last, grey, with a hint; never highlighted as late."""
+    now = datetime.now(UTC)
+    closed = Application("Closed Inc", [Event(now - timedelta(days=30), APPLIED, "Applied", "x", ""),
+                                        Event(now - timedelta(days=18), REJECTED, "Rejected", "x", "")])
+    page = ar.render(now.date(), [closed], [], "me@example.com")
+    row = page[page.index("<b>Closed Inc</b>"):].split("</tr>")[0]
+    days = re.findall(r'<td class="n[^"]*"[^>]*>([^<]*)</td>', row)[-1]
+    assert days == "12"
+    assert 'title="the process took 12 days"' in row and "late" not in row
+    # a repeat application is a new process: the old series doesn't count
+    again = Application("Again Inc", [Event(now - timedelta(days=200), APPLIED, "Applied", "x", ""),
+                                      Event(now - timedelta(days=190), REJECTED, "Rejected", "x", ""),
+                                      Event(now - timedelta(days=20), APPLIED, "Applied", "x", ""),
+                                      Event(now - timedelta(days=15), REJECTED, "Rejected", "x", "")])
+    page = ar.render(now.date(), [again], [], "me@example.com")
+    assert 'title="the process took 5 days"' in page
+
+
+def test_drawer_card_has_note_stage_remind_buttons():
+    """The drawer card has "Note / Stage / Remind" buttons: in the frame they open the "＋ Event" form with the company,
+    kind and position (the row's role); "Remind" is a note a week ahead. From disk the buttons are hidden (html.in-app)."""
+    now = datetime.now(UTC)
+    a = Application("Acme", [Event(now - timedelta(days=3), APPLIED, "Applied to Backend Engineer", "x", "t1")])
+    page = ar.render(now.date(), [a], [], "me@example.com")
+    card = page[page.index('<div class="card" hidden>'):].split("</tr>")[0]
+    acts = re.findall(r'<button class="act" data-kind="(\w+)"(?: data-days="(\d+)")?[^>]*>([^<]+)</button>', card)
+    assert acts == [("other", "", "Note"), ("interview", "", "Stage"), ("other", "7", "Remind")]
+    assert 'data-company="Acme" data-title="Backend Engineer"' in card
+    assert "html.in-app .acts" in ar._CSS_COLORS and ".acts { display: none" in re.sub(r"\s+", " ", ar._CSS_COLORS)
+    assert "closest('.act')" in ar._EDIT_JS
+
+
+def test_unknown_letters_dates_like_elsewhere():
+    """"Company not identified": the date as elsewhere — "07.12", the year only for past years ("07.12.25"), not "07.12.26"."""
+    today = date(2026, 12, 13)
+    letters = [{"date": datetime(2026, 12, 7, 12, tzinfo=UTC).timestamp(), "kind": mail.OTHER, "from": "hr@example.com",
+                "subject": "Hello", "thread": "t1"},
+               {"date": datetime(2025, 12, 7, 12, tzinfo=UTC).timestamp(), "kind": mail.OTHER, "from": "hr@example.com",
+                "subject": "Old", "thread": "t2"}]
+    page = ar.render(today, [], letters, "me@example.com")
+    assert "<td>07.12</td>" in page and "<td>07.12.25</td>" in page and "07.12.26" not in page
 
 
 def test_status_index_lookup_exact_match_for_short_names(at):

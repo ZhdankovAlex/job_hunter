@@ -158,6 +158,9 @@ remotecom_pages = 3
 # web3.career: a section with JSON-LD in the list (without page=), pages of 15 vacancies
 web3career_url = "https://web3.career/python-jobs"
 web3career_pages = 3
+# Jobicy: an open JSON API of remote vacancies, one request per region (Anywhere comes in any of them)
+jobicy_url = "https://jobicy.com/api/jobs?industry=engineering&count=100"
+jobicy_geos = ["europe", "emea"]
 # EU Remote Jobs: the vacancy sitemap (the latest ~1000); at most max_details pages are opened, python/backend first
 euremotejobs_sitemap = "https://euremotejobs.com/job_listing-sitemap.xml"
 euremotejobs_max_details = 40
