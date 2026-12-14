@@ -1,0 +1,57 @@
+{
+ "apiVersion": "2.4.1",
+ "jobCount": 3,
+ "jobs": [
+  {
+   "id": 161687,
+   "url": "https://jobicy.com/jobs/161687-senior-engineering-manager-consumer-new-verticals",
+   "jobTitle": "Senior Engineering Manager, Consumer / New Verticals",
+   "companyName": "Flex",
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "Anywhere",
+   "jobLevel": "Senior",
+   "pubDate": "2026-12-13T03:32:27+00:00",
+   "salaryMin": 200000,
+   "salaryMax": 300000,
+   "salaryCurrency": "USD",
+   "salaryPeriod": "yearly",
+   "jobDescription": "<p>We build backend services in <strong>Python</strong> and PostgreSQL.</p><ul><li>Design APIs</li></ul>"
+  },
+  {
+   "id": 161683,
+   "url": "https://jobicy.com/jobs/161683-head-of-ecosystem",
+   "jobTitle": "Head of Ecosystem",
+   "companyName": "Supabase",
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "Anywhere",
+   "jobLevel": "Senior",
+   "pubDate": "2026-12-13T03:32:23+00:00",
+   "salaryMin": null,
+   "salaryMax": null,
+   "salaryCurrency": null,
+   "salaryPeriod": null,
+   "jobDescription": "<p>We build backend services in <strong>Python</strong> and PostgreSQL.</p><ul><li>Design APIs</li></ul>"
+  },
+  {
+   "id": 161665,
+   "url": "https://jobicy.com/jobs/161665-engineering-manager-app-stores",
+   "jobTitle": "Engineering Manager - App Stores",
+   "companyName": "Canonical",
+   "jobType": [
+    "Full-Time"
+   ],
+   "jobGeo": "EMEA,  LATAM,  Canada,  USA",
+   "jobLevel": "Senior",
+   "pubDate": "2026-12-13T03:32:11+00:00",
+   "salaryMin": null,
+   "salaryMax": null,
+   "salaryCurrency": null,
+   "salaryPeriod": null,
+   "jobDescription": "<p>We build backend services in <strong>Python</strong> and PostgreSQL.</p><ul><li>Design APIs</li></ul>"
+  }
+ ]
+}

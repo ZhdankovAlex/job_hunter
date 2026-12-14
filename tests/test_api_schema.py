@@ -46,7 +46,7 @@ JOBS = [
 
 
 SOURCES = {  # as main.py writes it: ATS sources carry the ats_mapping.json fields, the rest — only kind/jobs/error
-    "Acme": {"kind": "ats", "jobs": 3, "error": "", "platform": "ashby", "slug": "acme", "found_at": "2026-10-02"},
+    "Acme": {"kind": "ats", "jobs": 3, "passed": 1, "error": "", "platform": "ashby", "slug": "acme", "found_at": "2026-10-02"},
     "Initech": {"kind": "ats", "jobs": 0, "error": "", "checked_at": "2026-11-01",
                 "empty_board": "workable/initech", "platform": None},
     "Umbrella": {"kind": "career_page", "jobs": 0, "error": ""},

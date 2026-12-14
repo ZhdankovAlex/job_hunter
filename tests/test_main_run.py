@@ -134,3 +134,32 @@ def test_run_banned_company(isolated, use_settings):
     assert jobs == []
     html = (tmp_path / "reports" / "latest.html").read_text(encoding="utf-8")
     assert "Senior Python Developer" not in html
+
+
+def test_sources_latest_keeps_robots_outcome(isolated, monkeypatch):
+    """The robots.txt outcome per source is written to sources_latest.json (the robots.txt column on Sources)."""
+    from jobhunter import http as http_mod
+    tmp_path, http = isolated
+
+    def jobs_for(self, company, rediscover=False):
+        http_mod.note_robots("boards.example", "disallowed")
+        return []
+
+    monkeypatch.setattr(AtsClient, "jobs_for", jobs_for)
+    args = argparse.Namespace(rediscover=False, no_aggregators=True)
+    main.collect(args, [Company("Acme", score=1)], http, AtsClient(http, tmp_path / "ats_mapping.json"))
+    sources = json.loads((tmp_path / "state" / "sources_latest.json").read_text(encoding="utf-8"))
+    assert sources["Acme"]["robots"] == "disallowed"
+    assert sources["Acme"]["robots_hosts"] == "boards.example"
+
+
+def test_sources_latest_counts_passed(isolated):
+    """"Passed the filter" per source — the passed field in sources_latest.json (the table on Pipeline)."""
+    tmp_path, _ = isolated
+    args = argparse.Namespace(only="", limit=None, rediscover=False, no_aggregators=True, no_freehire=True,
+                              no_telegram=True, no_applied=True)
+
+    main.run(args)
+
+    sources = json.loads((tmp_path / "state" / "sources_latest.json").read_text(encoding="utf-8"))
+    assert sources["Acme"]["jobs"] == 2 and sources["Acme"]["passed"] == 1  # Office Manager is filtered out

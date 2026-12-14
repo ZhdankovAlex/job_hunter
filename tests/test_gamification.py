@@ -313,6 +313,21 @@ def test_waiting_days_longest_first():
     assert g.waiting_long([a, b], day(10)) == ["B", "A"]
 
 
+def test_reply_due_waiting_and_stalled_stages():
+    """"Reply due" on Today: "waiting for an answer" longer than PING_AFTER_DAYS and stages without movement for
+    NUDGE_AFTER_DAYS — longest first; a rejection, a fresh application and a future "Remind" note are left out."""
+    nudge = ar.StatusIndex.NUDGE_AFTER_DAYS
+    waiting = Application("Acme", [ev(day(0), APPLIED)])  # 10 days of silence
+    stage = Application("Globex", [ev(day(0), APPLIED), ev(day(10 - nudge), INTERVIEW, "Interview invite")])
+    fresh_stage = Application("Initech", [ev(day(9), INTERVIEW)])
+    fresh = Application("Umbrella", [ev(day(8), APPLIED)])
+    rejected = Application("Hooli", [ev(day(0), APPLIED), ev(day(1), REJECTED)])
+    reminded = Application("Wayne", [ev(day(0), APPLIED), ev(day(14), OTHER, "Follow up", thread="")])
+    due = g.reply_due([waiting, stage, fresh_stage, fresh, rejected, reminded], day(10))
+    assert [(d.company, d.days, d.kind) for d in due] == [("Acme", 10, "waiting"), ("Globex", nudge, "active")]
+    assert due[0].why == "follow up" and "next step" in due[1].why
+
+
 def test_report_leads_lists_strong_jobs_without_application(tmp_path):
     """Strong vacancies of the latest report for Today: Fit ≥ LEAD_FIT, no application to the company, the best first;
     the counters — all in the report and strong ones (applied ones too)."""

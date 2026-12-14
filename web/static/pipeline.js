@@ -98,6 +98,7 @@ function render(d) {
   const rejects = Object.values((d.tallies || {}).rejects || {}).reduce((a, b) => a + b, 0);
   $('rejects-total').textContent = rejects ? `of ${rejects.toLocaleString('en')} checked` : '';
   bars('kinds', (d.tallies || {}).source_kinds, k => KIND_NAMES[k] || k, () => 'blue');
+  if (srcStatus !== d.status) { srcStatus = d.status; if (d.status !== 'running') loadSources(); }
 
   renderFeed();
   // all warnings of the current run by group (progress.error_group), newest first
@@ -112,6 +113,23 @@ function render(d) {
       (e.trace ? `<details class="trace"><summary>details</summary><pre>${esc(e.trace)}</pre></details>` : '') +
       '</li>').join('');
   });
+}
+
+// "Where vacancies come from": per source of the last run — found / passed the filter / error (/api/sources)
+let srcStatus = null;
+async function loadSources() {
+  let data;
+  try { data = await (await fetch('/api/sources')).json(); } catch { return; }
+  const rows = (data.rows || []).filter(r => r.jobs || r.error);
+  const empty = (data.rows || []).length - rows.length;
+  $('src-note').textContent = data.built
+    ? `run ${data.built}` + (empty ? ` · ${empty} more without vacancies or errors` : '') : '';
+  $('src-rows').innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(r.name)}
+      <span class="muted small">${esc(KIND_NAMES[r.kind] || r.kind)}</span></td>
+    <td class="num">${r.jobs.toLocaleString('en')}</td>
+    <td class="num">${r.passed == null ? '—' : r.passed.toLocaleString('en')}</td>
+    <td class="small">${esc(r.error || '')}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="muted small">appears after a run</td></tr>';
 }
 
 function bars(id, tally, label, cls) {

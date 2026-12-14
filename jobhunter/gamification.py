@@ -322,6 +322,31 @@ def waiting_days(apps: list[mail.Application], today: date) -> list[tuple[str, i
     return sorted(out, key=lambda x: (-x[1], x[0]))
 
 
+class ReplyDue(NamedTuple):
+    company: str
+    days: int  # days of silence since the last event
+    kind: str  # ar.WAITING or ar.ACTIVE
+    why: str
+
+
+def reply_due(apps: list[mail.Application], today: date) -> list[ReplyDue]:
+    """"Reply due" on Today: where the ball is in our court — "waiting for an answer" longer than PING_AFTER_DAYS
+    (follow up) and stages without movement for StatusIndex.NUDGE_AFTER_DAYS (ask about the next step); longest first.
+
+    Our own replies are not visible in mail (the cache holds incoming only), so a "Remind" note from the application
+    card takes the company off the list: an event in the future means no silence."""
+    now = datetime.combine(today, time(12), tzinfo=UTC)
+    out = []
+    for app in apps:
+        status, _ = ar.effective_status(app, "", now)
+        silent = (now - app.last.when).days
+        if status == ar.WAITING and silent > PING_AFTER_DAYS:
+            out.append(ReplyDue(app.company, silent, status, "follow up"))
+        elif status == ar.ACTIVE and silent >= ar.StatusIndex.NUDGE_AFTER_DAYS:
+            out.append(ReplyDue(app.company, silent, status, "ask about the next step"))
+    return sorted(out, key=lambda x: (-x.days, x.company))
+
+
 def waiting_long(apps: list[mail.Application], today: date) -> list[str]:
     """Companies from waiting_days — names only."""
     return [c for c, _ in waiting_days(apps, today)]

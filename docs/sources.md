@@ -78,6 +78,9 @@ log and `banned_companies`, with remote Python vacancies now. It is not part of 
 - Job boards in `jobhunter/sites.py` (addresses and page counts in `settings.toml` → `[boards]`):
   Remote Rocketship, Brenxor, justjoin.it, remote.com, Cryptocurrency Jobs (RSS), relocate.me, We Work Remotely
   (RSS of two categories), PyJobs (RSS, then the JSON-LD of remote vacancies only), web3.career (JSON-LD in the list),
+  Jobicy (`jobicy_url`, `jobicy_geos`: an open JSON API of remote vacancies with full text and salary, one request per
+  region, "Anywhere" comes in any of them, repeats by `id` are dropped; the API asks to credit Jobicy and link to the
+  original — the vacancy `url` is on jobicy.com),
   EU Remote Jobs (sitemap, python/backend titles first, at most `euremotejobs_max_details` pages) and the monthly
   Hacker News "Who is hiring?" thread (Algolia API, `hn`).
   Russian-language boards: Habr Career and HireHi (disabled by default in `[sources].disabled`).

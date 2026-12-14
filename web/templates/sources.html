@@ -3,6 +3,7 @@
 {% block title %}Sources · job-hunter{% endblock %}
 {% set kind_names = {"ats": "Company ATS boards", "aggregator": "Aggregators", "site": "Sites without ATS", "career_page": "Career pages"} %}
 {% set kind_short = {"ats": "ATS", "aggregator": "aggregator", "site": "site", "career_page": "career page"} %}
+{% set robots_titles = {"ok": ("ok", "open"), "disallowed": ("warn", "closed"), "unavailable": ("bad", "unavailable")} %}
 {% block content %}
 {% set lead %}{% if built %}From the latest run ({{ built }}).{% else %}Data appears after the first run with the new script version.{% endif %}
   “Vacancies fetched” is how many the source gave before filters.
@@ -54,7 +55,7 @@
   <p class="muted small" id="reason-hint" hidden></p>
   <div class="card table-wrap">
     <table class="data" id="sources">
-      <thead><tr><th>Source</th><th>Type</th><th class="num">Vacancies fetched</th><th class="num">Last run</th><th>Why empty</th></tr></thead>
+      <thead><tr><th>Source</th><th>Type</th><th class="num">Vacancies fetched</th><th class="num">Last run</th><th title="robots.txt check outcome over the source's hosts in the last run">robots.txt</th><th>Why empty</th></tr></thead>
       <tbody>
       {% for r in rows %}
       <tr data-kind="{{ r.kind }}" data-reason="{{ r.reason or 'ok' }}">
@@ -62,6 +63,7 @@
         <td class="small muted">{{ kind_short.get(r.kind, r.kind) }}{% if r.platform %} · {{ r.platform }} / {{ r.slug }}{% elif r.empty_board %} · {{ r.empty_board|replace("/", " / ") }}{% endif %}</td>
         <td class="num{{ ' muted' if not r.jobs }}">{{ r.jobs }}</td>
         <td class="num small muted">{{ built[:5] }}</td>
+        <td class="small">{% set rb = robots_titles.get(r.robots) %}{% if rb %}<span class="{{ rb[0] }}"{% if r.robots_hosts %} title="{{ r.robots_hosts }}"{% endif %}>{{ rb[1] }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
         <td class="small">{% if r.reason %}<span class="{{ 'bad' if r.reason == 'error' }}">{{ titles[r.reason] }}</span>{% if r.detail %}<span class="muted"> · {{ r.detail }}</span>{% endif %}{% if r.checked %}<span class="muted"> · checked {{ r.checked|ddmm }}</span>{% endif %}{% endif %}</td>
       </tr>
       {% endfor %}

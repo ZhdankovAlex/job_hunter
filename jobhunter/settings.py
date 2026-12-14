@@ -79,6 +79,8 @@ class Boards(_Section):
     web3career_pages: int = 3
     euremotejobs_sitemap: str = ""
     euremotejobs_max_details: int = 40
+    jobicy_url: str = ""
+    jobicy_geos: list[str] = []
 
 
 class Bigtech(_Section):

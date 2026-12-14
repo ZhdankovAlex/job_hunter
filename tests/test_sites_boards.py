@@ -447,3 +447,32 @@ def test_posting_job_reads_office_list_and_collapses_city_country():
     job = sites._posting_job(page, "https://example.com/j/1", "test")
     assert job is not None and job.location == "Berlin/Munich, Germany" and job.remote is None
     assert sites._posting_job({"title": "Office Manager"}, "https://example.com/j/2", "test") is None
+
+
+# --- Jobicy --------------------------------------------------------------------------------------
+
+_JOBICY = "https://jobicy.com/api/jobs?industry=engineering&count=100"
+
+
+def test_jobicy_reads_api_per_geo_and_skips_repeats(monkeypatch):
+    _boards_on(monkeypatch, jobicy_url=_JOBICY, jobicy_geos=["europe", "emea"])
+    http = FakeHttp({_JOBICY + "&geo=europe": fixture_text("jobicy_europe.json"),
+                     _JOBICY + "&geo=emea": fixture_text("jobicy_emea.json")})
+    jobs = list(sites.jobicy(http))
+    assert http.calls == [_JOBICY + "&geo=europe", _JOBICY + "&geo=emea"]
+    assert [j.company for j in jobs] == ["Flex", "Supabase", "Canonical"]  # Supabase from EMEA is a repeat
+    flex, _, canonical = jobs
+    assert flex.url == "https://jobicy.com/jobs/161687-senior-engineering-manager-consumer-new-verticals"
+    assert (flex.location, flex.remote, flex.source) == ("Remote, Worldwide", True, "jobicy")
+    assert flex.salary == "USD 200,000–300,000 / year" and flex.employment == "Full-Time"
+    assert "Python" in flex.description and "<" not in flex.description and flex.posted
+    assert canonical.location == "Remote, EMEA, LATAM, Canada, USA" and canonical.salary == ""
+
+
+def test_jobicy_off_without_url_and_fails_on_non_json(monkeypatch, caplog):
+    _boards_on(monkeypatch, jobicy_url="")
+    http = FakeHttp({})
+    assert list(sites.jobicy(http)) == [] and http.calls == []
+    _boards_on(monkeypatch, jobicy_url=_JOBICY, jobicy_geos=[])
+    assert sites.fetch("jobicy", FakeHttp({_JOBICY: "<html>busy</html>"})) == []
+    assert "jobicy: not JSON" in caplog.text

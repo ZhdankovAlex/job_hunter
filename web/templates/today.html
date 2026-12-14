@@ -71,15 +71,17 @@
 
   <section class="card">
     {{ ui.card_head("Upcoming calls") }}
-    <ul class="today-calls" id="calls"><li class="muted">loading…</li></ul>
+    <div class="list" id="calls"><div class="muted small">loading…</div></div>
     <div class="muted small" id="calls-note"></div>
-    {{ ui.card_head("Silent for over 7 days") }}
-    {% if waiting %}
-    <div class="list">
-      {% for company, days in waiting[:6] %}<div class="li">{{ company }}<span class="m">{{ days }} d</span></div>{% endfor %}
+    {# waiting for an answer > 7 days and stages without movement >= 5 days; "Remind" in the application card clears it #}
+    {{ ui.card_head("Reply due") }}
+    {% if reply_due %}
+    <div class="list" id="reply-due">
+      {% for r in reply_due[:6] %}<div class="li"><span class="pill s-{{ r.kind }}">{{ "stage" if r.kind == "active" else "waiting" }}</span>{{ r.company }}
+        <span class="muted small">{{ r.why }}</span><span class="m">{{ r.days }} d</span></div>{% endfor %}
     </div>
-    {% if waiting | length > 6 %}<div class="muted small card-note">and {{ waiting | length - 6 }} more</div>{% endif %}
-    {% else %}<div class="muted small">none</div>{% endif %}
+    {% if reply_due | length > 6 %}<div class="muted small card-note">and {{ reply_due | length - 6 }} more</div>{% endif %}
+    {% else %}<div class="muted small">nobody — all answered</div>{% endif %}
     <a class="small" href="/applications">All applications →</a>
   </section>
 </div>

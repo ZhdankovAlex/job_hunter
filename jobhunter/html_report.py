@@ -207,15 +207,31 @@ function select(tr, scroll) {
   pv.scrollTop = 0;
   if (scroll) cur.scrollIntoView({block: 'nearest'});
 }
+// counts-start — numbers in the "Show" and "Fit" options, with the other filters applied (the test runs this in node)
+const matches = (d, s, mode, min) => (mode === 'all' || d[mode] === '1') && (!min || +d.fit >= min)
+  && (!s || d.q.includes(s));
+function optionCounts(ds, s, mode, min, modes, fits) {
+  const n = f => ds.filter(f).length;
+  return {modes: Object.fromEntries(modes.map(m => [m, n(d => matches(d, s, m, min))])),
+          fits: Object.fromEntries(fits.map(f => [f, n(d => matches(d, s, mode, +f))]))};
+}
+// counts-end
+function relabel(s, mode, min) {
+  const opts = sel => [...sel.options].filter(o => o.dataset.label);
+  const c = optionCounts(all.map(r => r.dataset), s, mode, min,
+    opts(modeSel).map(o => o.value), opts(fitSel).map(o => o.value));
+  opts(modeSel).forEach(o => { o.textContent = o.dataset.label + ' (' + c.modes[o.value] + ')'; });
+  opts(fitSel).forEach(o => { o.textContent = o.dataset.label + ' (' + c.fits[o.value] + ')'; });
+}
 function apply() {
   const s = q.value.trim().toLowerCase(), mode = modeSel.value, min = +fitSel.value;
   let n = 0;
   for (const r of all) {
-    const ok = (mode === 'all' || r.dataset[mode] === '1') && (!min || +r.dataset.fit >= min)
-      && (!s || r.dataset.q.includes(s));
+    const ok = matches(r.dataset, s, mode, min);
     r.hidden = !ok; if (ok) n++;
   }
   count.textContent = n + ' of ' + all.length;
+  relabel(s, mode, min);
   if (!cur || cur.hidden) select(visible()[0], true);
 }
 [q, modeSel, fitSel].forEach(el => el.addEventListener('input', apply));
@@ -668,21 +684,22 @@ def _filters(rows: list[str], top: int) -> list[str]:
          ("new", "ok", "check", "reloc", "full", "prio", "pay")}
     fit = {m: sum(int(f) >= m for f in re.findall(r'data-fit="(-?\d+)"', "".join(rows))) for m in (FIT_HI, FIT_MID)}
     pay_min = salary.min_monthly()
-    modes = [("all", f"All ({len(rows)})"), ("new", f"New ({n['new']})"), ("top", f"Top ({top})")]
+    modes = [("all", "All", len(rows)), ("new", "New", n["new"]), ("top", "Top", top)]
     if n["prio"]:
-        modes.append(("prio", f"Priority companies ({n['prio']})"))
-    modes += [("ok", f"Confirmed ({n['ok']})"), ("full", f"Full match ({n['full']})")]
+        modes.append(("prio", "Priority companies", n["prio"]))
+    modes += [("ok", "Confirmed", n["ok"]), ("full", "Full match", n["full"])]
     if pay_min:
-        modes.append(("pay", f"Range ≥ {pay_min / 1000:g}k ({n['pay']})"))
-    modes += [("reloc", f"Relocation ({n['reloc']})"), ("check", f"Check ({n['check']})")]
+        modes.append(("pay", f"Range ≥ {pay_min / 1000:g}k", n["pay"]))
+    modes += [("reloc", "Relocation", n["reloc"]), ("check", "Check", n["check"])]
     return [
         '<input id="q" class="ctl" type="search" placeholder="Filter: role, company, stack…" aria-label="Filter vacancies">',
         '<select id="mode" class="ctl" aria-label="Which vacancies to show" title="Range — only one stated in the vacancy '
         'text; priority companies — the mark in companies.txt">',
-        *(f'<option value="{m}">{_e(label)}</option>' for m, label in modes), "</select>",
+        *(f'<option value="{m}" data-label="{_e(label)}">{_e(label)} ({k})</option>' for m, label, k in modes),
+        "</select>",
         '<select id="fit" class="ctl" aria-label="Minimum Fit"><option value="0">Fit: all</option>',
-        f'<option value="{FIT_HI}">Fit ≥ {FIT_HI} ({fit[FIT_HI]})</option>',
-        f'<option value="{FIT_MID}">Fit ≥ {FIT_MID} ({fit[FIT_MID]})</option></select>',
+        *(f'<option value="{m}" data-label="Fit ≥ {m}">Fit ≥ {m} ({fit[m]})</option>' for m in (FIT_HI, FIT_MID)),
+        "</select>",
         '<span class="count small" id="count"></span>',
     ]
 

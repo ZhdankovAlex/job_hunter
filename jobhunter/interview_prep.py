@@ -11,6 +11,7 @@ What it builds:
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from . import config, cv_match, cvgen, settings
 
@@ -60,6 +61,47 @@ def _first_sentence(text: str) -> str:
     return re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
 
 
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
+                                       "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_NUMBERS = ("", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def _years(n: int) -> str:
+    return "a year" if n == 1 else f"{_NUMBERS[n] if n < len(_NUMBERS) else n} years"
+
+
+def _tenure(dates: str, today: date | None = None) -> str:
+    """Tenure in words from "Nov 2020 – Aug 2024" / "Jan 2022 – Present": "almost four years"; unparsed — ""."""
+    found = re.findall(r"([A-Za-z]{3})[a-z]*\.?\s+(\d{4})|(present|now)", dates, re.I)
+    if len(found) != 2 or not found[0][0] or found[0][0].lower() not in _MONTHS:
+        return ""
+    start = int(found[0][1]) * 12 + _MONTHS[found[0][0].lower()]
+    if found[1][2]:
+        today = today or date.today()
+        end = today.year * 12 + today.month
+    elif found[1][0].lower() in _MONTHS:
+        end = int(found[1][1]) * 12 + _MONTHS[found[1][0].lower()]
+    else:
+        return ""
+    total = end - start
+    if total <= 0:
+        return ""
+    years, months = divmod(total, 12)
+    if years == 0:
+        return "almost a year" if months >= 9 else f"{months} months"
+    if months >= 9:
+        return f"almost {_years(years + 1)}"
+    return f"over {_years(years)}" if months >= 3 else _years(years)
+
+
+def _previous_line(job: dict) -> str:
+    """The previous-job sentence of the pitch: tenure from dates, otherwise without it."""
+    tenure = _tenure(job.get("dates", ""))
+    where = f"spent {tenure} at" if tenure else "worked at"
+    return (f"Before that I {where} {job['company']} as a {job['title']}, where I "
+            + _headline(job["bullets"][0]["text"]) + ".")
+
+
 def build(company: str, title: str, text: str, location: str = "") -> dict:
     """Interview materials: {fit, have: [{tech, proof}], missing, pitch, stories, behavioral, hr, ask, market}.
 
@@ -94,8 +136,7 @@ def build(company: str, title: str, text: str, location: str = "") -> dict:
         f"{current['company']} is a {intro[0].lower()}{intro[1:]}",
         "There I " + "; ".join(top) + ".",
         f"Day to day I work with {', '.join(stack)}." if stack else "",
-        f"Before that I worked at {previous['company']} as a {previous['title']}, where I "
-        + _headline(previous["bullets"][0]["text"]) + "." if previous is not current else "",
+        _previous_line(previous) if previous is not current else "",
         "Which project would you like me to go deeper into?",
     ]
 
