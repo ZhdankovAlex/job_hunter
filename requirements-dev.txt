@@ -4,6 +4,6 @@ pytest-cov>=7.1.0  # coverage in CI: pytest --cov, floor in [tool.coverage.repor
 pre-commit>=4.7.0  # git hooks from .pre-commit-config.yaml
 pip-tools>=7.7.0  # pip-compile: requirements-lock.in -> requirements-lock.txt
 httpx>=0.29.0  # TestClient FastAPI
-ruff>=0.17.6
+ruff>=0.17.7
 mypy>=2.4.1
 schemathesis>=4.35.0  # property-based web API check against OpenAPI (tests/test_api_schema.py)
